@@ -1,0 +1,32 @@
+# Kustomization for OpenShift Deployment
+#
+# NAMESPACE CONFIGURATION:
+# The namespace is set here AND in each component kustomization.yaml (the component
+# namespace replacements need it as a source at build time). Substitute it in all of
+# them at once from the repo root:
+#   find deployment/openshift -name kustomization.yaml -exec sed -i 's/<NAMESPACE_PLACEHOLDER>/your-namespace/g' {} +
+#
+# Example: your-namespace = my-ibmi-agents
+
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: <NAMESPACE_PLACEHOLDER>
+
+sortOptions:
+  legacySortOptions:
+    orderFirst:
+    - ServiceAccount
+    - RoleBinding
+    - ConfigMap
+    - Secret
+    - ImageStream
+    - BuildConfig
+    - PersistentVolumeClaim
+    - Deployment
+    - Service
+    - Route
+  order: legacy
+
+resources:
+- ibmi-mcp-server
+- ibmi-agent-infra

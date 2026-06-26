@@ -1,0 +1,26 @@
+kind: BuildConfig
+apiVersion: build.openshift.io/v1
+metadata:
+  name: pgvector
+spec:
+  nodeSelector: null
+  output:
+    to:
+      kind: ImageStreamTag
+      name: 'pgvector:latest'
+  strategy:
+    type: Docker
+    dockerStrategy:
+      buildArgs:
+        - name: PG_MAJOR
+          value: "17"
+        - name: PGVECTOR_VERSION
+          value: "v0.8.1"
+  source:
+    type: Git
+    git:
+      uri: "https://github.com/ibmi-agi/ibmi-agentos-openshift.git"
+      ref: main
+    contextDir: pgvector
+  triggers:
+    - type: ConfigChange
