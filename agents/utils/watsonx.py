@@ -1,4 +1,4 @@
-from typing import Any, Dict, List
+from typing import Any
 
 from agno.models.ibm import WatsonX
 
@@ -10,7 +10,7 @@ class MyWatsonx(WatsonX):
 
     # Override base method
     @staticmethod
-    def parse_tool_calls(tool_calls_data: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    def parse_tool_calls(tool_calls_data: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """
         Build tool calls from streamed tool call data.
 
@@ -20,7 +20,7 @@ class MyWatsonx(WatsonX):
         Returns:
             List[Dict[str, Any]]: The built tool calls.
         """
-        tool_calls: List[Dict[str, Any]] = []
+        tool_calls: list[dict[str, Any]] = []
         for _tool_call in tool_calls_data:
             _index = _tool_call.get("index", 0)
             _tool_call_id = _tool_call.get("id")

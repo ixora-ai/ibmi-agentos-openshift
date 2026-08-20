@@ -1,7 +1,6 @@
 # IBM i AgentOS — OpenShift Template
 
-Run a multi-agent system for IBM i on Agno AgentOS — locally with Docker, or on
-OpenShift (IBM Power friendly, with watsonx model support).
+Run a multi-agent system for IBM i on Agno AgentOS — locally with Podman, in production on OpenShift (IBM Power friendly, with watsonx model support).
 
 [What is AgentOS?](https://docs.agno.com/agent-os/introduction) · [Agno Docs](https://docs.agno.com) · [Discord](https://agno.com/discord) · [IBM i MCP Server](https://github.com/IBM/ibmi-mcp-server)
 
@@ -28,7 +27,7 @@ endpoint, routed through a synthesizing sub-agent so the main agent's context st
 
 ### Prerequisites
 
-- [Docker Desktop](https://www.docker.com/products/docker-desktop)
+- [Podman](https://podman.io) + `podman-compose` — e.g. `brew install podman podman-compose`, then `podman machine init && podman machine start` (macOS/Windows; no machine step on Linux)
 - [Anthropic API key](https://console.anthropic.com/settings/keys) (or another provider's key)
 - An IBM i user profile with the [Mapepire](https://ibm-d95bab6e.mintlify.app/quickstart) database server installed on the system
 
@@ -62,12 +61,13 @@ DB2i_PASS=your-ibmi-password
 
 ### 3. Start locally
 ```sh
-docker compose up -d --build
+podman compose up -d --build
 ```
 
 - **API**: http://localhost:8000
 - **Docs**: http://localhost:8000/docs
-- **MCP server**: http://localhost:3010/healthz
+- **AgentOS MCP interface**: http://localhost:8000/mcp
+- **IBM i MCP server (tools)**: http://localhost:3010/healthz
 - **Database**: localhost:5432
 
 ### 4. Connect to control plane
@@ -75,6 +75,21 @@ docker compose up -d --build
 1. Open [os.agno.com](https://os.agno.com)
 2. Click "Add OS" → "Local"
 3. Enter `http://localhost:8000`
+
+### 5. Drive the agents over MCP (optional)
+
+The platform itself is an MCP server (streamable HTTP at `/mcp`, same port as the
+REST API): chat apps and coding agents run the agents through generic tools like
+`run_agent(agent_id, message)`. The repo's [`.bob/mcp.json`](.bob/mcp.json) (symlinked
+from `.mcp.json`) already registers it for coding agents working in this checkout;
+elsewhere, register it by hand:
+
+```sh
+claude mcp add --transport http agentos http://localhost:8000/mcp
+```
+
+There is no auth layer in this template, so `/mcp` shares the API's
+network-posture boundary — keep it private in production.
 
 ---
 
@@ -247,6 +262,8 @@ answer, so raw search snippets never enter the main agent's context window.
 ├── agents/
 │   ├── utils/
 │   │   ├── common.py                    # Shared model config + instruction blocks (+ WEB)
+│   │   ├── model_selector.py            # get_model() — watsonx + every Agno provider
+│   │   ├── watsonx.py                   # MyWatsonx (streamed tool-call parsing override)
 │   │   ├── tools.py                     # Toolset loader for MCP tool filtering
 │   │   └── web_context.py               # Parallel web-research provider (query_web)
 │   ├── text2sql_agent.py                # Natural language to SQL (MCP built-ins)
@@ -262,9 +279,12 @@ answer, so raw search snippets never enter the main agent's context window.
 ├── db/
 │   ├── session.py                       # PostgresDb factory
 │   └── url.py                           # Connection URL builder
+├── evals/                               # Eval suite (python -m evals)
 ├── scripts/                             # Helper scripts (format, validate, build, ...)
 ├── parse_mcp_tools.py                   # tools/*.yaml -> tools/toolsets.json
-├── compose.yaml                         # Docker Compose stack
+├── compose.yaml                         # Local stack (podman compose)
+├── deployment/                          # OpenShift Kustomize + S2I manifests
+├── pgvector/                            # Postgres + pgvector image (OpenShift BuildConfig)
 └── pyproject.toml                       # Dependencies
 ```
 
@@ -309,14 +329,16 @@ agent_os = AgentOS(
 )
 ```
 
-3. Restart: `docker compose restart agentos-api`
+3. Restart: `podman compose restart agentos-api`
 
 ### Add tools to an agent
 
 IBM i SQL tools are defined as YAML under `tools/` and exposed by the MCP server. Add a
-`tools/*.yaml`, regenerate the index, and reference the toolset from the agent:
+`tools/*.yaml`, validate it against the live MCP server schema, regenerate the index,
+and reference the toolset from the agent:
 
 ```sh
+uv run python .agents/skills/create-agent/scripts/validate_tools.py tools/my-tools.yaml
 uv run python parse_mcp_tools.py    # tools/*.yaml -> tools/toolsets.json
 ```
 ```python
@@ -331,29 +353,29 @@ Agno also ships 100+ tool integrations — see the [full list](https://docs.agno
 
 1. Edit `pyproject.toml`
 2. Regenerate requirements: `./scripts/generate_requirements.sh`
-3. Rebuild: `docker compose up -d --build`
+3. Rebuild: `podman compose up -d --build`
 
 ### Use a different model provider
 
 All agents share one model configuration via environment variables:
 
-1. Add your API key to `.env` (e.g., `WATSONX_API_KEY` + `WATSONX_PROJECT_ID`, or `OPENAI_API_KEY`)
+1. Add your API key to `.env` (e.g., `OPENAI_API_KEY`)
 2. Set the model env var in `.env`:
 ```sh
-AGENT_MODEL=watsonx:meta-llama/llama-3-3-70b-instruct   # IBM watsonx (IBM Power)
-# or openai:gpt-4o, google:gemini-2.0-flash, groq:llama-3.3-70b-versatile, ...
+AGENT_MODEL=openai:gpt-4o
+# or google:gemini-2.0-flash, groq:llama-3.3-70b-versatile, ollama:llama3.3, ...
+# or IBM watsonx: watsonx:meta-llama/llama-3-3-70b-instruct
+#   (set IBM_WATSONX_API_KEY / IBM_WATSONX_PROJECT_ID; resolved via
+#    agents/utils/model_selector.py)
 # Full list: https://docs.agno.com/models/providers/model-index
 ```
-watsonx is handled by `agents/utils/model_selector.py` (`MyWatsonx`); every other
-provider is delegated to Agno's model registry.
-
-3. Restart: `docker compose restart agentos-api`
+3. Restart: `podman compose restart agentos-api`
 
 ---
 
 ## Local Development
 
-For development without the full Docker stack:
+For development without the full container stack:
 ```sh
 # Install uv
 curl -LsSf https://astral.sh/uv/install.sh | sh
@@ -363,22 +385,165 @@ curl -LsSf https://astral.sh/uv/install.sh | sh
 source .venv/bin/activate
 
 # Start PostgreSQL + MCP server (required)
-docker compose up -d agentos-db ibmi-mcp-server
+podman compose up -d agentos-db ibmi-mcp-server
+
+# Host-side runs reach the MCP server via its published port
+export MCP_URL=http://localhost:3010/mcp
 
 # Run the app
 python -m app.main
 ```
 
-### Regenerate toolsets.json
+### Run the evals
 
-After adding or editing tool YAML files in `tools/`, regenerate the consolidated toolset mapping:
+A small suite in `evals/` probes the live agents — schema discovery, system status,
+prompt-injection defense, PTF currency, and more. Cases run in-process on the host
+against your configured IBM i (read-only), so they need the `agentos-db` and
+`ibmi-mcp-server` containers up plus your model key and IBM i credentials in `.env`:
 
 ```sh
+source .venv/bin/activate
+python -m evals --tag smoke     # fast core
+python -m evals --tag release   # all cases
+```
+
+The LLM judge follows `AGENT_MODEL` (override with `EVALS_JUDGE_MODEL`). Results log to
+Postgres and show up at [os.agno.com](https://os.agno.com). To add coverage for your own
+agents, run the `/create-evals` skill; to repair a failing suite, `/eval-and-improve`.
+
+### Validate tool YAML + regenerate toolsets.json
+
+After adding or editing tool YAML files in `tools/`, validate them and regenerate the consolidated toolset mapping:
+
+```sh
+uv run python .agents/skills/create-agent/scripts/validate_tools.py tools/
 uv run python parse_mcp_tools.py
 ```
 
-This parses every YAML in `tools/`, validates against the MCP server schema, and writes
-`tools/toolsets.json`. Agents load toolsets from this file at startup via `get_toolset()`.
+The first command validates every YAML against the authoritative
+[ibmi-mcp-server](https://github.com/IBM/ibmi-mcp-server) schema — downloaded fresh on
+every run and discarded, so this repo never carries a stale copy. The second writes
+`tools/toolsets.json`; agents load toolsets from this file at startup via `get_toolset()`.
+`bash scripts/validate.sh` runs both (plus ruff + mypy) — it's what CI runs.
+
+---
+
+## Deploy to production
+
+Local development runs on Podman; production runs on **OpenShift**. The Kustomize +
+source-to-image (S2I) manifests under [`deployment/openshift/`](deployment/openshift/)
+deploy three components — the AgentOS API, the IBM i MCP server, and a Postgres +
+pgvector database. A coding-agent skill,
+[`/deploy-platform`](.agents/skills/deploy-platform/SKILL.md), drives the whole trip;
+[`deployment/README.md`](deployment/README.md) is the long-form guide.
+
+> **Prerequisites:** OpenShift cluster access with the `oc` CLI and Kustomize
+> installed, and the cluster's internal image registry enabled (a cluster-admin step —
+> see the [deployment guide](deployment/README.md)). The API and pgvector images build
+> from this repo's GitHub `main` via BuildConfigs, so **push your changes before
+> deploying**.
+
+### 1. Prepare the deployment inputs
+
+Run from the project root:
+
+```sh
+# RSA keypair the MCP secret references — scaffolding, only used if you enable
+# the optional IBM i HTTP auth mode, but kustomize build needs the files to exist
+mkdir -p deployment/openshift/ibmi-mcp-server/secrets
+ssh-keygen -t rsa -b 4096 -m PEM -f deployment/openshift/ibmi-mcp-server/secrets/private.pem -N ""
+openssl rsa -in deployment/openshift/ibmi-mcp-server/secrets/private.pem \
+  -pubout -outform PEM -out deployment/openshift/ibmi-mcp-server/secrets/public.pem
+
+# Env files — edit both with your IBM i connection details and model API key
+cp deployment/openshift/ibmi-mcp-server/.env.example deployment/openshift/ibmi-mcp-server/.env
+cp deployment/openshift/ibmi-agent-infra/agent-os-api/.env.example deployment/openshift/ibmi-agent-infra/agent-os-api/.env
+```
+
+Use a **least-privilege IBM i profile** (read-only where possible) in the production
+`.env` — every agent shares that one identity.
+
+The tool YAMLs the in-cluster MCP server loads are the **vendored copies** under
+`deployment/openshift/ibmi-mcp-server/tools/` — after changing the repo-root
+`tools/*.yaml`, validate and re-copy them:
+
+```sh
+uv run python .agents/skills/create-agent/scripts/validate_tools.py tools/
+cp tools/*.yaml deployment/openshift/ibmi-mcp-server/tools/
+```
+
+### 2. Set your namespace
+
+Substitute `<NAMESPACE_PLACEHOLDER>` in **every** `kustomization.yaml` (root and
+components), then point `oc` at the project:
+
+```sh
+find deployment/openshift -name kustomization.yaml \
+  -exec sed -i 's/<NAMESPACE_PLACEHOLDER>/<your_namespace>/g' {} +
+
+oc project <your_namespace>
+```
+
+### 3. Deploy with Kustomize
+
+```sh
+cd deployment/openshift
+kustomize build . | oc apply -f -
+```
+
+Watch the S2I builds (slow on a busy cluster is normal — keep polling, don't declare
+failure early). Deployments carry ImageStreamTag triggers, so each finished build rolls
+its pods automatically:
+
+```sh
+oc logs -f bc/ibmi-mcp-server
+oc logs -f bc/agent-os-api
+oc logs -f bc/pgvector
+```
+
+### 4. Verify it's live
+
+```sh
+oc get pods    # everything Running/Ready
+
+MCP_ROUTE=$(oc get route ibmi-mcp-server -o jsonpath='{.spec.host}')
+API_ROUTE=$(oc get route agent-os-api -o jsonpath='{.spec.host}')
+curl -sSf "https://${MCP_ROUTE}/healthz"    # MCP server up
+curl -sSf "https://${API_ROUTE}/health"     # AgentOS API up
+
+# One agent end to end — answered from your IBM i, over the route
+curl -sS -X POST "https://${API_ROUTE}/agents/ibmi-performance-monitor/runs" \
+  -F "message=What is the current system status?" -F "stream=false"
+```
+
+Then connect the AgentOS UI: at [os.agno.com](https://os.agno.com), add the OS with
+`https://<API route>`.
+
+**Network posture caveat** — OpenShift routes give TLS, but this template ships **no
+API auth layer**: anyone who can reach the `agent-os-api` route can run the agents
+against your IBM i. Keep the route internal, restrict it with network policies, or put
+an authenticating proxy/SSO in front before exposing it beyond your team. The same
+applies to the platform's `/mcp` endpoint, which shares the API route.
+
+### 5. Redeploy after changes
+
+```sh
+git push                          # BuildConfigs pull source from GitHub main
+oc start-build agent-os-api       # or ibmi-mcp-server / pgvector as relevant
+```
+
+Env changes: edit the component `.env`, re-apply
+(`kustomize build . | oc apply -f -`), then `oc rollout restart deployment/<name>`.
+Logs, when something looks off:
+
+```sh
+oc logs -f deployment/agent-os-api
+```
+
+Teardown is `kustomize build . | oc delete -f -` from `deployment/openshift`
+(double-check `oc project` first). Troubleshooting table (ImagePullBackOff,
+CrashLoopBackOff, connection refused, 404 routes):
+[`deployment/README.md`](deployment/README.md#troubleshooting).
 
 ---
 
@@ -392,42 +557,20 @@ This parses every YAML in `tools/`, validates against the MCP server schema, and
 | `DB2i_PASS` | Yes | - | IBM i password |
 | `AGENT_MODEL` | No | `anthropic:claude-sonnet-4-5` | Model for agents ([provider index](https://docs.agno.com/models/providers/model-index)) |
 | `AGENT_TEAM_MEMBER_MODEL` | No | `anthropic:claude-haiku-4-5` | Lightweight model for sub-agents |
-| `WATSONX_API_KEY` | No | - | IBM watsonx API key (when `AGENT_MODEL=watsonx:...`) |
-| `WATSONX_PROJECT_ID` | No | - | IBM watsonx project ID |
+| `EVALS_JUDGE_MODEL` | No | follows `AGENT_MODEL` | Model for the eval suite's LLM judge |
+| `IBM_WATSONX_API_KEY` | No | - | IBM watsonx key (for `AGENT_MODEL=watsonx:<model-id>`) |
+| `IBM_WATSONX_PROJECT_ID` | No | - | IBM watsonx project id (pairs with the key) |
+| `IBM_WATSONX_URL` | No | Dallas endpoint | watsonx endpoint override |
 | `PARALLEL_API_KEY` | No | - | Parallel key for `query_web` (keyless works without it) |
 | `OPENAI_API_KEY` | No | - | Embedder for agentic memory recall |
 | `MCP_SERVER_VERSION` | No | `v0.5.1` | `ghcr.io/ibm/ibmi-mcp-server` image tag |
+| `MCP_URL` | No | `http://ibmi-mcp-server:3010/mcp` | MCP server URL as the agents see it (use `http://localhost:3010/mcp` for host-side runs) |
 | `DB_HOST` | No | `localhost` | PostgreSQL host |
 | `DB_PORT` | No | `5432` | PostgreSQL port |
 | `DB_USER` | No | `ai` | PostgreSQL user |
 | `DB_PASS` | No | `ai` | PostgreSQL password |
 | `DB_DATABASE` | No | `ai` | PostgreSQL database name |
 | `RUNTIME_ENV` | No | `prd` | Set to `dev` for auto-reload |
-
----
-
-## OpenShift Deployment
-
-For production on OpenShift (IBM Power), the `deployment/` tree ships Kustomize +
-source-to-image (S2I) manifests that build and run the full stack in-cluster: the
-AgentOS API, the IBM i MCP server, and Postgres/pgvector.
-
-```sh
-cd deployment/openshift
-# 1. Set your namespace in kustomization.yaml (replace <NAMESPACE_PLACEHOLDER>)
-# 2. Create the two .env files (see the component READMEs):
-#      ibmi-mcp-server/.env                  (DB2i_* + built-in tool flags)
-#      ibmi-agent-infra/agent-os-api/.env    (AGENT_MODEL + provider keys, e.g. watsonx)
-# 3. Deploy:
-kustomize build . | oc apply -f -
-```
-
-The tool YAMLs the MCP ConfigMap needs are vendored under
-`deployment/openshift/ibmi-mcp-server/tools/`. The API and pgvector images build via
-BuildConfigs from this repo's `main` branch, so push your changes before deploying.
-Full instructions, troubleshooting, and the optional IBM i HTTP-auth (RSA keys) path
-are in [`deployment/README.md`](deployment/README.md) and
-[`deployment/openshift/README.md`](deployment/openshift/README.md).
 
 ---
 

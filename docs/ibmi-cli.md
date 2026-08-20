@@ -14,7 +14,7 @@ That symmetry is the point. When you are authoring a `tools/*.yaml`, the CLI is 
 2. Draft and validate the SQL the tool will run (`ibmi validate`, `ibmi sql`).
 3. Dry-run a finished YAML tool the same way the MCP server would (`ibmi tool <name> --tools tools/<file>.yaml --dry-run`).
 
-You commit the YAML only after the SQL works in the CLI. See [`docs/write-new-tool.md`](write-new-tool.md) for the end-to-end loop.
+You commit the YAML only after the SQL works in the CLI. See [`write-new-tool.md`](../.agents/skills/create-agent/references/write-new-tool.md) for the end-to-end loop.
 
 ## Install it
 
@@ -41,12 +41,12 @@ If your `.env` already has the values the MCP server uses, the CLI picks them up
 Sanity check from the host (with `.env` loaded into the shell, or after `set -a; source .env; set +a`):
 
 ```bash
-ibmi sql "VALUES CURRENT_DATE"
+ibmi sql "SELECT CURRENT_DATE FROM SYSIBM.SYSDUMMY1"
 ```
 
 You should see today's date printed as a one-row table.
 
-For multiple systems (dev / prod / lpar-a / lpar-b …), use named connections — they live in `.ibmi/config.yaml` and take priority over the `DB2i_*` env vars:
+For multiple systems (dev / prod / lpar-a / lpar-b …), use named connections — they live in `.ibmi/config.yaml` and take priority over the `DB2i_*` env vars. The CLI reads the **nearest `.ibmi/config.yaml`** walking up from the working directory, and it overrides the user-level `~/.ibmi/config.yaml` — so this template keeps a **project-scoped `.ibmi/` at the repo root** (git-ignored; `/setup-platform` seeds it with a `dev` system whose fields are `${DB2i_*}` references into `.env`). Systems you add from inside the repo land there, sandboxed to this project:
 
 ```bash
 ibmi system add dev --host dev.ibmi.example.com --user MYUSER     # prompts for password
@@ -88,5 +88,5 @@ Full command reference: <https://ibm-d95bab6e.mintlify.app/cli/commands.md>.
 
 ## Next
 
-- [`docs/write-new-tool.md`](write-new-tool.md) — the full explore → draft → write → validate → commit loop.
-- [`docs/tool-design-reference.md`](tool-design-reference.md) — the YAML schema you'll be writing against.
+- [`write-new-tool.md`](../.agents/skills/create-agent/references/write-new-tool.md) — the full explore → draft → write → validate → commit loop.
+- [`tool-design-reference.md`](../.agents/skills/create-agent/references/tool-design-reference.md) — the YAML schema you'll be writing against.

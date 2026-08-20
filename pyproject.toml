@@ -1,24 +1,19 @@
 [project]
 name = "ibmi-agentos-openshift"
 version = "0.1.0"
-description = "Starter template for building IBM i agents on Agno AgentOS (Docker + OpenShift)."
+description = "Starter template for building IBM i agents on Agno AgentOS (OpenShift; local dev with Podman)."
 requires-python = ">=3.12,<4"
 readme = "README.md"
 license-files = ["LICENSE"]
 authors = [{ name = "IBM i AgentOS" }]
 
 dependencies = [
-  "agno[os]==2.6.20",
+  "agno[os,mcp,pgvector,psycopg]==2.8.5",
   "anthropic",
-  "fastapi[standard]",
   "ibm-watsonx-ai",
-  "mcp",
   "openai",
-  "pgvector",
-  "psycopg[binary]",
   "python-dotenv",
   "pyyaml",
-  "sqlalchemy",
 ]
 
 [project.optional-dependencies]
@@ -29,11 +24,14 @@ requires = ["setuptools"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
-include = ["agents*", "app*", "db*"]
+include = ["agents*", "app*", "db*", "evals*"]
 
 [tool.ruff]
 line-length = 120
-exclude = [".venv*"]
+exclude = [".venv*", "*.md"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP"]
 
 [tool.ruff.lint.per-file-ignores]
 "__init__.py" = ["F401", "F403"]
