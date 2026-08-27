@@ -72,14 +72,13 @@ Deployments carry ImageStreamTag triggers, so each finished build rolls its pods
 
 ## 5. Prove it live
 
-Verify the platform, not just the apply. Every probe goes to the **routes**, not port-forwards:
+Verify the platform, not just the apply. Readiness comes from the cluster — `oc rollout status` waits on each deployment's readiness probe (no host-side `curl` against health endpoints; see `AGENTS.md` → *Verifying the stack*) — and the agent run goes to the **route**, not a port-forward:
 
 ```bash
+oc rollout status deployment/ibmi-mcp-server --timeout=300s   # readiness probe on /healthz
+oc rollout status deployment/agent-os-api --timeout=300s      # readiness probe on /health
 oc get pods                        # everything Running/Ready, no CrashLoopBackOff
-MCP_ROUTE=$(oc get route ibmi-mcp-server -o jsonpath='{.spec.host}')
 API_ROUTE=$(oc get route agent-os-api -o jsonpath='{.spec.host}')
-curl -sSf "https://${MCP_ROUTE}/healthz"    # MCP server up
-curl -sSf "https://${API_ROUTE}/health"     # AgentOS API up
 ```
 
 Then one agent end to end — a real question, answered from their IBM i, over the route:

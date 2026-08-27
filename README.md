@@ -504,12 +504,11 @@ oc logs -f bc/pgvector
 ### 4. Verify it's live
 
 ```sh
+oc rollout status deployment/ibmi-mcp-server --timeout=300s   # waits on the readiness probe
+oc rollout status deployment/agent-os-api --timeout=300s
 oc get pods    # everything Running/Ready
 
-MCP_ROUTE=$(oc get route ibmi-mcp-server -o jsonpath='{.spec.host}')
 API_ROUTE=$(oc get route agent-os-api -o jsonpath='{.spec.host}')
-curl -sSf "https://${MCP_ROUTE}/healthz"    # MCP server up
-curl -sSf "https://${API_ROUTE}/health"     # AgentOS API up
 
 # One agent end to end — answered from your IBM i, over the route
 curl -sS -X POST "https://${API_ROUTE}/agents/ibmi-performance-monitor/runs" \
