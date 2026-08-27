@@ -169,6 +169,13 @@ runs single-tenant (`MCP_AUTH_MODE=none`) by default. Deploy with
 trip (preflight → inputs → apply → verify → hand-over); `deployment/README.md` is the
 long-form guide. Local dev stays on Podman.
 
+### `.env` is the user's file
+
+It holds the IBM i credentials and the model API keys. The user creates it from
+`.env.example` and edits it; skills and coding agents leave its contents to them. Nothing
+needs to export or inspect it: the containers read it via `env_file`, and the `ibmi` CLI
+loads `./.env` on its own (run it from the repo root).
+
 ### Verifying the stack
 
 Prefer podman-native (locally) and `oc`-native (on the cluster) commands to find out
