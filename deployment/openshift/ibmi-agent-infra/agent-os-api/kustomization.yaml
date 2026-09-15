@@ -45,15 +45,13 @@ secretGenerator:
       - .env
     type: Opaque
 
+# Non-secret wiring. Credentials (DB_USER/DB_PASS/DB_DATABASE, model keys,
+# OS_SECURITY_KEY) come from .env via the secretGenerator above.
 configMapGenerator:
   - name: agent-os-api-env
     literals:
-      - DB_PORT=5432
-      - DB_USER=ai
-      - DB_PASS=ai
-      - DB_DATABASE=ai
       - DB_HOST=pgvector
+      - DB_PORT=5432
       - WAIT_FOR_DB=True
-      - PRINT_ENV_ON_LOAD=True
       - MCP_URL=http://ibmi-mcp-server:3010/mcp
       - MCP_TRANSPORT=streamable-http

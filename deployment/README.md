@@ -1,202 +1,102 @@
 # Deployment Guide
 
-Deploy the IBM i Agent Platform (AgentOS) to OpenShift.
-
-## Table of Contents
-
-- [Directory Structure](#directory-structure)
-- [Core Services](#core-services)
-- [OpenShift Deployment](#openshift-deployment)
-- [Quick Reference](#quick-reference)
-- [Troubleshooting](#troubleshooting)
-- [Production Considerations](#production-considerations)
-
----
+Deploy the IBM i AgentOS to OpenShift. The full, step-by-step guide — including how to
+hand teammates their own access tokens — is [`openshift/README.md`](openshift/README.md).
 
 ## Directory Structure
 
 | Directory | Purpose | Documentation |
 |-----------|---------|---------------|
-| **openshift/** | Production OpenShift deployment using Kustomize | [openshift/README.md](openshift/README.md) |
+| **openshift/** | OpenShift deployment using Kustomize | [openshift/README.md](openshift/README.md) |
 
 ### OpenShift Components
 
-The OpenShift deployment includes these application components:
+| Component | Location | Image | Purpose |
+|-----------|----------|-------|---------|
+| **agent-os-api** | `openshift/ibmi-agent-infra/agent-os-api/` | built in-cluster from this repo | The AgentOS: agents, REST API, `/mcp` interface |
+| **pgvector** | `openshift/ibmi-agent-infra/pgvector/` | built in-cluster from `pgvector/` | Postgres + pgvector: sessions, memory, traces |
+| **ibmi-mcp-server** | `openshift/ibmi-mcp-server/` | pulled, `ghcr.io/ibm/ibmi-mcp-server:v0.6.1` | IBM i SQL tools the agents call (internal-only) |
 
-| Component | Location | Purpose |
-|-----------|----------|---------|
-| **ibmi-mcp-server** | `openshift/ibmi-mcp-server/` | IBM i MCP Server with SQL tools |
-| **ibmi-agent-infra** | `openshift/ibmi-agent-infra/` | AgentOS API, UI, and pgvector database |
-
-Each component has its own README with detailed setup instructions.
-
----
-
-## Core Services
-
-This template deploys the following core services:
-
-### AgentOS API
-The backend service that orchestrates AI agents and manages conversations. Located in `ibmi-agent-infra/agent-os-api/`.
-
-### AgentOS UI
-The web interface for interacting with IBM i agents. Located in `ibmi-agent-infra/agent-os-ui/`.
-
-### IBM i MCP Server
-Provides SQL tools and database access to IBM i systems via the Model Context Protocol (MCP). Located in `ibmi-mcp-server/`.
-
-**Architecture:**
+## Architecture
 
 ```
-┌─────────────────────────────────────────────────────────────┐
-│                      AgentOS UI                             │
-│                   (Web Interface)                           │
-└────────────────────────┬────────────────────────────────────┘
-                         │
-                         ▼
-┌─────────────────────────────────────────────────────────────┐
-│                      AgentOS API                            │
-│              (Agent Orchestration Service)                  │
-│   • Conversation management                                 │
-│   • Agent execution                                         │
-│   • Tool routing                                            │
-└────────────────────────┬────────────────────────────────────┘
-                         │
-                         ▼
-┌─────────────────────────────────────────────────────────────┐
-│                  IBM i MCP Server                           │
-│                    (Port 3010)                              │
-│   • SQL tools execution                                     │
-│   • IBM i authentication                                    │
-│   • YAML tool configuration                                 │
-└────────────────────────┬────────────────────────────────────┘
-                         │
-                         ▼
-                  ┌────────────┐
-                  │ IBM i Db2  │
-                  │ (Mapepire) │
-                  └────────────┘
+┌──────────────────────────────────────────────────────────────┐
+│ Clients — AgentOS UI (os.agno.com), ixora CLI, MCP clients   │
+│ (Bob, Claude Code)  ·  Authorization: Bearer <token>         │
+└─────────────────────────────┬────────────────────────────────┘
+                              │ Route (TLS edge)
+┌─────────────────────────────▼────────────────────────────────┐
+│ agent-os-api  :8000   REST + /mcp                            │
+│   gated by OS_SECURITY_KEY; per-teammate service-account     │
+│   tokens minted from it                                      │
+└───────────┬─────────────────────────────────┬────────────────┘
+            │ Service                         │ Service
+┌───────────▼───────────────┐   ┌─────────────▼────────────────┐
+│ ibmi-mcp-server  :3010    │   │ pgvector  :5432  (PVC)        │
+│ no Route · single IBM i   │   └──────────────────────────────┘
+│ service profile (DB2i_*)  │
+└───────────┬───────────────┘
+            │ Mapepire :8076
+      ┌─────▼──────┐
+      │ IBM i Db2  │
+      └────────────┘
 ```
 
----
-
-## OpenShift Deployment
-
-Deploy using Kustomize with source-to-image (S2I) builds.
-
-**Full OpenShift Guide:** [`openshift/README.md`](openshift/README.md)
-
-### Quick Start
+## Quick Start
 
 ```bash
+# from the repo root — three env files, all generated as Secrets
+cp deployment/openshift/ibmi-mcp-server/.env.example              deployment/openshift/ibmi-mcp-server/.env
+cp deployment/openshift/ibmi-agent-infra/agent-os-api/.env.example deployment/openshift/ibmi-agent-infra/agent-os-api/.env
+cp deployment/openshift/ibmi-agent-infra/pgvector/.env.example     deployment/openshift/ibmi-agent-infra/pgvector/.env
+#   edit: IBM i service profile (mcp), model key + OS_SECURITY_KEY + DB_PASS (api), POSTGRES_PASSWORD (pgvector)
+
+find deployment/openshift -name kustomization.yaml -exec sed -i 's/<NAMESPACE_PLACEHOLDER>/<your_namespace>/g' {} +
+oc project <your_namespace>
+
 cd deployment/openshift
-
-# 1. Set your namespace in kustomization.yaml
-#    Replace <NAMESPACE_PLACEHOLDER> with your OpenShift project name
-
-# 2. Configure environment files
-cp ibmi-mcp-server/.env.example ibmi-mcp-server/.env
-# Edit .env with your IBM i connection details
-
-# 3. Deploy all applications
 kustomize build . | oc apply -f -
+oc logs -f bc/agent-os-api          # and bc/pgvector — the MCP server has no build
 
-# 4. Monitor builds
-oc logs -f bc/ibmi-mcp-server
-
-# 5. Get routes
-echo "IBM i MCP Server: https://$(oc get route ibmi-mcp-server -o jsonpath='{.spec.host}')"
 echo "AgentOS API: https://$(oc get route agent-os-api -o jsonpath='{.spec.host}')"
-echo "AgentOS UI: https://$(oc get route agent-os-ui -o jsonpath='{.spec.host}')"
 ```
-
----
 
 ## Quick Reference
 
 | Task | Command |
 |------|---------|
-| Deploy to OpenShift | `cd deployment/openshift && kustomize build . \| oc apply -f -` |
-| Check pod status | `oc get pods` |
-| View MCP server logs | `oc logs -f deployment/ibmi-mcp-server` |
-| View API logs | `oc logs -f deployment/agent-os-api` |
-| Trigger rebuild | `oc start-build ibmi-mcp-server` |
-
----
+| Deploy / re-apply | `cd deployment/openshift && kustomize build . \| oc apply -f -` |
+| Pod status | `oc get pods` |
+| API logs | `oc logs -f deployment/agent-os-api` |
+| MCP server logs | `oc logs -f deployment/ibmi-mcp-server` |
+| Rebuild the API after a push | `oc start-build agent-os-api` |
+| Mint a teammate token | see [openshift/README.md → Giving teammates access](openshift/README.md#giving-teammates-access) |
+| Teardown | `cd deployment/openshift && kustomize build . \| oc delete -f -` |
 
 ## Troubleshooting
 
-### Build Failures
-
-```bash
-# Check build logs
-oc logs -f bc/ibmi-mcp-server
-
-# Check build status
-oc get builds
-
-# Restart a failed build
-oc start-build ibmi-mcp-server
-```
-
-### Pod Issues
-
-```bash
-# Check pod status
-oc get pods
-
-# View pod logs
-oc logs deployment/ibmi-mcp-server
-
-# Describe pod for events
-oc describe pod -l app=ibmi-mcp-server
-```
-
-### Connection Issues
-
-```bash
-# Test health endpoint
-curl https://$(oc get route ibmi-mcp-server -o jsonpath='{.spec.host}')/healthz
-
-# Check IBM i connectivity from pod
-oc exec deployment/ibmi-mcp-server -- nc -zv $DB2_HOST 8076
-```
-
-### Common Issues
-
 | Issue | Solution |
 |-------|----------|
-| ImagePullBackOff | Check BuildConfig completed successfully |
-| CrashLoopBackOff | Check logs for configuration errors, verify .env values |
-| Connection refused | Verify IBM i credentials and Mapepire is running |
-| 404 on route | Wait for pod to become ready, check service selectors |
+| `401` from the route | Send `Authorization: Bearer <token>`; the key is `OS_SECURITY_KEY` in the API `.env` |
+| ImagePullBackOff (api / pgvector) | The build hasn't completed: `oc logs -f bc/<name>` |
+| ImagePullBackOff (ibmi-mcp-server) | No egress to `ghcr.io`, or no image for the node architecture |
+| CrashLoopBackOff | `oc logs deployment/<name>`; usually `.env` values (`DB_PASS` ≠ `POSTGRES_PASSWORD`, model key, IBM i credentials) |
+| MCP `Refusing to start` | The `MCP_ALLOW_UNAUTHENTICATED_HTTP` / `MCP_ALLOWED_HOSTS` lines are missing from its `.env` |
+| Connection refused to IBM i | Credentials, or Mapepire (8076) unreachable from the cluster |
 
-See the [OpenShift README](openshift/README.md#troubleshooting) for more details.
-
----
+See [openshift/README.md → Troubleshooting](openshift/README.md#troubleshooting) for the full table.
 
 ## Production Considerations
 
-### Security
-
-- **Use HTTPS:** OpenShift routes provide TLS termination by default
-- **Secrets management:** Use OpenShift secrets for credentials
-- **Network policies:** Restrict pod-to-pod communication
-- **RBAC:** Configure appropriate service accounts and roles
-
-### Performance
-
-- **Resource limits:** Set appropriate CPU/memory limits in deployments
-- **Horizontal scaling:** Configure replica counts based on load
-- **Database connections:** Tune connection pool settings
-
-### Monitoring
-
-- **Health checks:** All services have built-in health endpoints
-- **Log aggregation:** Use OpenShift logging or external solutions
-- **Metrics:** Monitor pod resource usage via OpenShift console
-
----
+- **Access:** `OS_SECURITY_KEY` gates the API and `/mcp`; mint per-person service-account
+  tokens, never share the admin key. No per-user IBM i identity and no per-user data
+  isolation in this template.
+- **Secrets:** all credentials are Secrets; consider Sealed Secrets or the External
+  Secrets Operator for GitOps.
+- **Network:** the MCP server and Postgres have no Route. Add NetworkPolicies to restrict
+  pod-to-pod traffic.
+- **Resources:** set requests/limits; the shipped manifests have none.
+- **Database:** the PVC is the only state. Back it up, or point the API at an external Postgres.
 
 ## Resources
 

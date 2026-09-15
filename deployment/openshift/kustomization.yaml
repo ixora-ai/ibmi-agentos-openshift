@@ -1,9 +1,10 @@
 # Kustomization for OpenShift Deployment
 #
 # NAMESPACE CONFIGURATION:
-# The namespace is set here AND in each component kustomization.yaml (the component
-# namespace replacements need it as a source at build time). Substitute it in all of
-# them at once from the repo root:
+# The namespace is set here AND in the agent-os-api and pgvector component
+# kustomizations (their in-cluster image replacements need it as a source at build
+# time; the pulled ibmi-mcp-server needs none). Substitute it everywhere at once from
+# the repo root:
 #   find deployment/openshift -name kustomization.yaml -exec sed -i 's/<NAMESPACE_PLACEHOLDER>/your-namespace/g' {} +
 #
 # Example: your-namespace = my-ibmi-agents
