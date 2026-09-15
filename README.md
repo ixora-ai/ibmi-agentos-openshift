@@ -470,8 +470,8 @@ generator in `deployment/openshift/ibmi-mcp-server/kustomization.yaml`:
 uv run python .agents/skills/create-agent/scripts/validate_tools.py tools/
 ```
 
-The MCP server version is `MCP_SERVER_VERSION` in
-`deployment/openshift/ibmi-mcp-server/image.env` (committed; edit to upgrade).
+The MCP server version is the `images:` pin in
+`deployment/openshift/ibmi-mcp-server/kustomization.yaml` (edit `newTag` to upgrade).
 
 ### 2. Set your namespace
 
@@ -550,8 +550,8 @@ oc start-build agent-os-api       # or pgvector; the ImageStreamTag trigger roll
 
 Env or tool changes: edit the component `.env` (or the root `tools/*.yaml`), then re-apply
 (`kustomize build --load-restrictor LoadRestrictionsNone . | oc apply -f -`) — the regenerated
-Secret/ConfigMap rolls that Deployment. MCP server upgrade: set `MCP_SERVER_VERSION` in
-`deployment/openshift/ibmi-mcp-server/image.env`, re-apply. Logs,
+Secret/ConfigMap rolls that Deployment. MCP server upgrade: edit `newTag` under `images:`
+in `deployment/openshift/ibmi-mcp-server/kustomization.yaml`, re-apply. Logs,
 when something looks off:
 
 ```sh

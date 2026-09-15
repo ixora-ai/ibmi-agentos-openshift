@@ -1,17 +1,16 @@
 # IBM i MCP Server Component
 
 OpenShift component for the IBM i MCP Server — the SQL tools the agents call. It runs the
-**published image** `ghcr.io/ibm/ibmi-mcp-server` (amd64 / arm64 / ppc64le) at the tag set
-in `image.env`; nothing is built in-cluster. It is **internal-only**: a Service the AgentOS API reaches as
+**published image** `ghcr.io/ibm/ibmi-mcp-server` (amd64 / arm64 / ppc64le) at the tag
+pinned under `images:` in `kustomization.yaml`; nothing is built in-cluster. It is **internal-only**: a Service the AgentOS API reaches as
 `http://ibmi-mcp-server:3010/mcp`, and no Route.
 
 ## Files
 
 | File | Purpose |
 |------|---------|
-| `kustomization.yaml` | Generates the `.env` Secret, the tools ConfigMap (from the repo-root `tools/`), and the version ConfigMap; rewrites the image tag |
-| `image.env` | `MCP_SERVER_VERSION` — the image tag (committed, not a secret) |
-| `ibmi-mcp-server-deployment.yaml` | Image with a placeholder tag (replaced at build time), probes with `Host: localhost`, tools mount at `/app/tools` |
+| `kustomization.yaml` | Pins the image tag (`images:`); generates the `.env` Secret and the tools ConfigMap from the repo-root `tools/` |
+| `ibmi-mcp-server-deployment.yaml` | Untagged image (the tag comes from `images:`), probes with `Host: localhost`, tools mount at `/app/tools` |
 | `ibmi-mcp-server-service.yaml` | ClusterIP Service on port 3010 |
 | `.env` | IBM i credentials and server settings — create from `.env.example`; becomes the Secret `ibmi-mcp-server-env` |
 | *(repo-root `tools/*.yaml`)* | Read directly by the `tools-config` generator — nothing vendored here. Requires `--load-restrictor LoadRestrictionsNone` at build time |
@@ -34,7 +33,8 @@ generator reads outside this directory.
 
 ## Upgrade
 
-Set `MCP_SERVER_VERSION` in `image.env` and re-apply. Check the
+Edit `newTag` under `images:` in `kustomization.yaml` (or `kustomize edit set image
+ghcr.io/ibm/ibmi-mcp-server:<tag>` from this directory) and re-apply. Check the
 [release notes](https://github.com/IBM/ibmi-mcp-server/releases) for env changes; v0.6.0
 introduced the Host validation and the unauthenticated-HTTP guard described above.
 

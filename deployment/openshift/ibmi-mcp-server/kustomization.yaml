@@ -18,6 +18,15 @@ resources:
 - ibmi-mcp-server-deployment.yaml
 - ibmi-mcp-server-service.yaml
 
+# MCP server version. The published image is multi-arch (amd64 / arm64 /
+# ppc64le); nothing is built in-cluster. Bump the tag here — or run
+#   kustomize edit set image ghcr.io/ibm/ibmi-mcp-server:v0.6.2
+# from this directory — and re-apply. Check the release notes for env changes:
+#   https://github.com/IBM/ibmi-mcp-server/releases
+images:
+- name: ghcr.io/ibm/ibmi-mcp-server
+  newTag: v0.6.1
+
 # IBM i credentials + server settings from .env (create it from .env.example).
 # Generated as a Secret, not a ConfigMap — DB2i_PASS lives in here.
 secretGenerator:
@@ -26,9 +35,9 @@ secretGenerator:
     - .env
   type: Opaque
 
-configMapGenerator:
 # Tool YAMLs, mounted at /app/tools, straight from the repo-root tools/.
 # kustomize takes files, not globs: a NEW tool YAML at the root must be added here.
+configMapGenerator:
 - name: tools-config
   files:
     - ../../../tools/employee-info.yaml
@@ -36,25 +45,3 @@ configMapGenerator:
     - ../../../tools/performance.yaml
     - ../../../tools/ptf_tools.yaml
     - ../../../tools/security-ops.yaml
-# MCP_SERVER_VERSION from image.env — the replacement below writes it into the
-# Deployment's image tag. Stable name (no hash) so `oc get cm` shows the version.
-- name: ibmi-mcp-server-image
-  envs:
-    - image.env
-  options:
-    disableNameSuffixHash: true
-
-replacements:
-- source:
-    kind: ConfigMap
-    name: ibmi-mcp-server-image
-    fieldPath: data.MCP_SERVER_VERSION
-  targets:
-  - select:
-      kind: Deployment
-      name: ibmi-mcp-server
-    fieldPaths:
-      - spec.template.spec.containers.[name=ibmi-mcp-server].image
-    options:
-      delimiter: ':'
-      index: 1   # ghcr.io/ibm/ibmi-mcp-server:<tag> — replace the tag

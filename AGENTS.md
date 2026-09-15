@@ -163,7 +163,7 @@ in scope, run [`/eval-and-improve`](.agents/skills/eval-and-improve/SKILL.md).
 `deployment/openshift/` holds Kustomize manifests for the API, the MCP server, and
 pgvector. The API and pgvector images build in-cluster from this repo's GitHub `main`
 via BuildConfigs — push before deploying. The MCP server is the pinned published image
-`ghcr.io/ibm/ibmi-mcp-server` at `MCP_SERVER_VERSION` from `image.env` (multi-arch), internal-only (no Route),
+`ghcr.io/ibm/ibmi-mcp-server` at the tag pinned under `images:` in its kustomization (multi-arch), internal-only (no Route),
 single-tenant (`MCP_AUTH_MODE=none`, opted in for the in-cluster case). All three
 component `.env` files become Secrets. The API route is gated by `OS_SECURITY_KEY`;
 teammates get service-account tokens minted with it. Deploy with

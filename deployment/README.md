@@ -15,7 +15,7 @@ hand teammates their own access tokens — is [`openshift/README.md`](openshift/
 |-----------|----------|-------|---------|
 | **agent-os-api** | `openshift/ibmi-agent-infra/agent-os-api/` | built in-cluster from this repo | The AgentOS: agents, REST API, `/mcp` interface |
 | **pgvector** | `openshift/ibmi-agent-infra/pgvector/` | built in-cluster from `pgvector/` | Postgres + pgvector: sessions, memory, traces |
-| **ibmi-mcp-server** | `openshift/ibmi-mcp-server/` | pulled, `ghcr.io/ibm/ibmi-mcp-server` at the tag in `image.env` | IBM i SQL tools the agents call (internal-only) |
+| **ibmi-mcp-server** | `openshift/ibmi-mcp-server/` | pulled, `ghcr.io/ibm/ibmi-mcp-server` at the tag pinned in its `kustomization.yaml` | IBM i SQL tools the agents call (internal-only) |
 
 ## Architecture
 
@@ -66,7 +66,7 @@ echo "AgentOS API: https://$(oc get route agent-os-api -o jsonpath='{.spec.host}
 | Task | Command |
 |------|---------|
 | Deploy / re-apply | `cd deployment/openshift && kustomize build --load-restrictor LoadRestrictionsNone . \| oc apply -f -` |
-| Upgrade the MCP server | set `MCP_SERVER_VERSION` in `openshift/ibmi-mcp-server/image.env`, re-apply |
+| Upgrade the MCP server | edit `newTag` under `images:` in `openshift/ibmi-mcp-server/kustomization.yaml`, re-apply |
 | Pod status | `oc get pods` |
 | API logs | `oc logs -f deployment/agent-os-api` |
 | MCP server logs | `oc logs -f deployment/ibmi-mcp-server` |
