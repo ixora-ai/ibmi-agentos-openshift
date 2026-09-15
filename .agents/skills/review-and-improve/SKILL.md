@@ -85,7 +85,7 @@ The bulk of the work. Diff each pair; auto-fix per the rules at the top.
 | Every script mentioned in docs is real + does what's claimed | docs ↔ `scripts/` | Renamed or behavior drifted |
 | Layout trees match reality | `README.md` Project Structure, `AGENTS.md` Repo layout | New file or dir missing from the tree |
 | Health endpoints in docs match code | docs ↔ agno's `/health`, MCP server's `/healthz` | Wrong endpoint claimed |
-| MCP server version pin consistent | `.env.example` `MCP_SERVER_VERSION` ↔ `compose.yaml` default | Bumped in one place only |
+| MCP server version pin consistent | `.env.example` `MCP_SERVER_VERSION` ↔ `compose.yaml` default ↔ `deployment/openshift/ibmi-mcp-server/kustomization.yaml` `images:` newTag (also enforced by `scripts/validate.sh`) | Bumped in one place only |
 | Skill frontmatter + links resolve | `.agents/skills/*/SKILL.md` ↔ folder name + `../../../` targets | name≠folder, broken path, dead cross-skill link |
 | Skill symlinks resolve | `.claude/skills` and `.bob/skills` → `../.agents/skills` | Symlink missing or dangling |
 | MCP config symlink resolves | `.mcp.json` → `.bob/mcp.json` (the real file) | Symlink replaced by a stale copy, or dangling |

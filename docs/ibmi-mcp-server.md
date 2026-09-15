@@ -16,7 +16,7 @@ ibmi-mcp-server (port 3010)
 IBM i system (DB2i_HOST)
 ```
 
-The MCP server image is published at `ghcr.io/ibm/ibmi-mcp-server` and pinned in `.env.example` via `MCP_SERVER_VERSION`.
+The MCP server image is published at `ghcr.io/ibm/ibmi-mcp-server` and pinned twice, on purpose in the same value: `MCP_SERVER_VERSION` in `.env.example` (the local compose default) and the `images:` entry in `deployment/openshift/ibmi-mcp-server/kustomization.yaml` (the cluster). `scripts/validate.sh` fails when they differ.
 
 ## The `tools/` directory
 
@@ -110,12 +110,17 @@ The toolsets.json is read by the Python agents only — they need it regenerated
 
 ## Bumping `MCP_SERVER_VERSION`
 
+Read the [release notes](https://github.com/IBM/ibmi-mcp-server/releases) first — v0.6.0
+changed the HTTP posture (Host validation, refuses to start unauthenticated off-loopback),
+and `compose.yaml` carries the matching `MCP_*` opt-in lines.
+
 ```bash
-# 1. Update .env.example
-sed -i '' 's/MCP_SERVER_VERSION=v[0-9.]*/MCP_SERVER_VERSION=v0.6.0/' .env.example
+# 1. Update the two pins (they must match; validate.sh checks)
+sed -i '' 's/MCP_SERVER_VERSION=v[0-9.]*/MCP_SERVER_VERSION=v0.6.2/' .env.example
+sed -i '' 's/^\(  newTag: \)v[0-9.]*/\1v0.6.2/' deployment/openshift/ibmi-mcp-server/kustomization.yaml
 
 # 2. Apply to your .env
-sed -i '' 's/MCP_SERVER_VERSION=v[0-9.]*/MCP_SERVER_VERSION=v0.6.0/' .env
+sed -i '' 's/MCP_SERVER_VERSION=v[0-9.]*/MCP_SERVER_VERSION=v0.6.2/' .env
 
 # 3. Pull and recreate
 podman compose pull ibmi-mcp-server
