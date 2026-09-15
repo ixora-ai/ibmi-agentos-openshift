@@ -41,9 +41,10 @@ replacements:
       delimiter: /
       index: 1 # Replace the NAMESPACE_PLACEHOLDER with actual namespace
 
+# Postgres credentials from .env (create it from .env.example). The API's
+# .env carries the same three values as DB_USER / DB_PASS / DB_DATABASE.
 secretGenerator:
 - name: pgvector-secrets
-  literals:
-  - POSTGRES_USER=ai
-  - POSTGRES_PASSWORD=ai
-  - POSTGRES_DB=ai
+  envs:
+    - .env
+  type: Opaque

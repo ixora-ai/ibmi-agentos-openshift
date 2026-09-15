@@ -53,8 +53,10 @@ agent_os = AgentOS(
     tracing=True,
     lifespan=lifespan,
     # MCP interface at /mcp (streamable HTTP, same port as the REST API) —
-    # chat apps and coding agents drive the agents through it. No auth layer
-    # in this template, so it shares the API's network-posture boundary.
+    # chat apps and coding agents drive the agents through it. Locally it is
+    # open and shares the API's network-posture boundary; with OS_SECURITY_KEY
+    # set (the OpenShift deploy), agno gates REST and /mcp behind that bearer
+    # and accepts service-account tokens minted from it.
     mcp_server=True,
     db=get_postgres_db(),
     agents=[

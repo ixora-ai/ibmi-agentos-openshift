@@ -30,12 +30,13 @@ deployed to **OpenShift** (IBM Power friendly, with watsonx model support):
   agents drive the agents through generic tools (`get_agentos_config`, `run_agent`,
   `get_sessions`, …). Don't confuse the two MCP surfaces: `/mcp` on :8000 is how
   clients drive *this platform*; `ibmi-mcp-server` on :3010 is where the agents get
-  their *IBM i tools*. No auth layer here, so `/mcp` shares the API's network-posture
-  boundary.
+  their *IBM i tools*. Locally there is no auth layer, so `/mcp` shares the API's
+  network-posture boundary; the OpenShift deploy sets `OS_SECURITY_KEY`, which gates
+  REST and `/mcp` behind a bearer token.
 - **The runtime stack** is `podman compose up -d` → `agentos-db`, `ibmi-mcp-server`,
   `agentos-api` for local dev (hot-reloads code under `agents/`, `app/`, `db/`);
-  production runs the same three components on OpenShift from the Kustomize + S2I
-  manifests under `deployment/`.
+  production runs the same three components on OpenShift from the Kustomize
+  manifests under `deployment/` (API and pgvector built in-cluster, MCP server pulled).
 
 ## Repo layout
 
@@ -71,7 +72,7 @@ docs/                  Agent-authoring lifecycle prompts + reference docs
 scripts/               format / validate / generate_requirements / venv_setup / build_image
 parse_mcp_tools.py     tools/*.yaml -> tools/toolsets.json
 compose.yaml           Local stack (db + mcp + api) — podman compose
-deployment/            OpenShift Kustomize + S2I manifests (API, MCP, pgvector)
+deployment/            OpenShift Kustomize manifests (API + pgvector built in-cluster, MCP pulled)
 pgvector/              Postgres + pgvector image (built by the OpenShift BuildConfig)
 ```
 
@@ -104,9 +105,9 @@ tool-list resolution). The MCP server auto-reloads **edits to existing YAMLs** (
 Toolsets that don't appear in `toolsets.json` can't be referenced from `get_toolset(...)`.
 Schema/conventions/pitfalls:
 [`.agents/skills/create-agent/references/tool-design-reference.md`](.agents/skills/create-agent/references/tool-design-reference.md).
-The OpenShift deploy loads the **vendored copies** under
-`deployment/openshift/ibmi-mcp-server/tools/` — re-copy after tool changes
-(`cp tools/*.yaml deployment/openshift/ibmi-mcp-server/tools/`).
+The OpenShift deploy reads the same repo-root `tools/*.yaml` directly (the
+`tools-config` generator in `deployment/openshift/ibmi-mcp-server/kustomization.yaml`
+lists them — add new files there).
 
 ### Model provider
 
@@ -159,12 +160,15 @@ in scope, run [`/eval-and-improve`](.agents/skills/eval-and-improve/SKILL.md).
 
 ### OpenShift deployment
 
-`deployment/openshift/` holds Kustomize + source-to-image (S2I) manifests for the API,
-the MCP server, and pgvector. The API and pgvector images build from this repo's GitHub
-`main` via BuildConfigs — push before deploying. The MCP server's RSA `secrets/`
-(`ibmi-mcp-secrets`) are scaffolding for the optional IBM i HTTP-auth mode; the server
-runs single-tenant (`MCP_AUTH_MODE=none`) by default. Deploy with
-`kustomize build deployment/openshift | oc apply -f -`. The
+`deployment/openshift/` holds Kustomize manifests for the API, the MCP server, and
+pgvector. The API and pgvector images build in-cluster from this repo's GitHub `main`
+via BuildConfigs — push before deploying. The MCP server is the pinned published image
+`ghcr.io/ibm/ibmi-mcp-server` at the tag pinned under `images:` in its kustomization (multi-arch), internal-only (no Route),
+single-tenant (`MCP_AUTH_MODE=none`, opted in for the in-cluster case). All three
+component `.env` files become Secrets. The API route is gated by `OS_SECURITY_KEY`;
+teammates get service-account tokens minted with it. Deploy with
+`cd deployment/openshift && kustomize build --load-restrictor LoadRestrictionsNone . | oc apply -f -`
+(the flag is required: the tools ConfigMap reads the repo-root `tools/`). The
 [`deploy-platform`](.agents/skills/deploy-platform/SKILL.md) skill drives the whole
 trip (preflight → inputs → apply → verify → hand-over); `deployment/README.md` is the
 long-form guide. Local dev stays on Podman.
@@ -222,9 +226,10 @@ podman compose up -d --wait                 # the stack starts and passes its he
 
 - **No `app/registry.py` / `app/factory.py`** — explicit imports in `app/main.py` only
 - **No CLI** — drive agents via the AgentOS API / control plane, not a host REPL
-- **No API-side auth layer** — single-tenant; the MCP server uses one shared IBM i
-  identity from `.env`. (The OpenShift deploy ships RSA-secret scaffolding for the
-  optional MCP `ibmi` auth mode, but no per-request auth code.)
+- **No custom auth code** — single-tenant; the MCP server uses one shared IBM i
+  identity from `.env`. Access control is agno's own: `OS_SECURITY_KEY` gates the API
+  and `/mcp` on OpenShift, and per-teammate service-account tokens are minted from it.
+  No per-user IBM i identity, no per-user data isolation.
 - **No knowledge / learning scaffolding** — keep the template minimal; add what you need
   (the eval suite in `evals/` is the one exception — kept small and read-only)
 - **No team-member deep-copy variants** — agents are single-form
@@ -261,7 +266,7 @@ Vendor-specific config like `.claude/settings.json` stays a real file in its own
 - **`/review-and-improve`** — repo-wide drift sweep (docs vs code vs config).
 - **`/deploy-platform`** — take the proven local platform to OpenShift: preflight
   `oc`/`kustomize` and the cluster context, prepare the Kustomize inputs, apply and
-  watch the S2I builds, then verify the live routes with a real agent answer.
+  watch the builds, then verify the live route with an authenticated agent answer.
 
 Invoke a skill by name (`/extend-agent`) or just describe the task — Claude Code matches
 it from the skill's `description`. The long-form field manuals the skills lean on live

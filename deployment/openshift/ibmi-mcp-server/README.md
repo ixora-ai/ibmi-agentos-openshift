@@ -1,290 +1,64 @@
 # IBM i MCP Server Component
 
-OpenShift deployment component for the IBM i MCP Server, providing SQL tools and IBM i database access through the Model Context Protocol.
+OpenShift component for the IBM i MCP Server — the SQL tools the agents call. It runs the
+**published image** `ghcr.io/ibm/ibmi-mcp-server` (amd64 / arm64 / ppc64le) at the tag
+pinned under `images:` in `kustomization.yaml`; nothing is built in-cluster. It is **internal-only**: a Service the AgentOS API reaches as
+`http://ibmi-mcp-server:3010/mcp`, and no Route.
 
 ## Files
 
-This directory contains the Kubernetes manifests for deploying IBM i MCP Server to OpenShift:
-
 | File | Purpose |
 |------|---------|
-| **kustomization.yaml** | Kustomize configuration that orchestrates all resources, generates ConfigMaps and Secrets |
-| **ibmi-mcp-server-imagestream.yaml** | ImageStream for tracking built container images |
-| **ibmi-mcp-server-buildconfig.yaml** | BuildConfig for S2I (source-to-image) builds from Git repository |
-| **ibmi-mcp-server-deployment.yaml** | Deployment manifest with container spec, health checks, and volume mounts |
-| **ibmi-mcp-server-service.yaml** | Service exposing the MCP server internally on port 3010 |
-| **ibmi-mcp-server-route.yaml** | Route for external HTTPS access to the MCP server |
-| **Dockerfile** | Container image definition for building the IBM i MCP Server |
-| **.env** | Environment variables for IBM i connection and authentication (create from .env.example) |
-| **tools/** | Directory containing YAML tool configurations mounted as ConfigMap |
-| **secrets/** | Directory containing RSA keypair for IBM i authentication (create before deployment) |
+| `kustomization.yaml` | Pins the image tag (`images:`); generates the `.env` Secret and the tools ConfigMap from the repo-root `tools/` |
+| `ibmi-mcp-server-deployment.yaml` | Untagged image (the tag comes from `images:`), probes with `Host: localhost`, tools mount at `/app/tools` |
+| `ibmi-mcp-server-service.yaml` | ClusterIP Service on port 3010 |
+| `.env` | IBM i credentials and server settings — create from `.env.example`; becomes the Secret `ibmi-mcp-server-env` |
+| *(repo-root `tools/*.yaml`)* | Read directly by the `tools-config` generator — nothing vendored here. Requires `--load-restrictor LoadRestrictionsNone` at build time |
 
-## Setup Instructions
+## Setup
 
-### 1. Prepare Environment Configuration
+1. `cp .env.example .env` and set `DB2i_HOST`, `DB2i_USER`, `DB2i_PASS` — a dedicated,
+   least-privilege IBM i service profile. Every agent run, for every caller, uses it.
+2. Leave the `MCP_*` network-posture lines as shipped. ibmi-mcp-server v0.6 validates the
+   `Host` header and refuses to start unauthenticated on a network address unless told to;
+   `MCP_ALLOWED_HOSTS=ibmi-mcp-server` and `MCP_ALLOW_UNAUTHENTICATED_HTTP=true` are that
+   opt-in for the in-cluster, no-Route case.
+3. Tools come straight from the repo-root `tools/`. Validate after editing them
+   (`uv run python .agents/skills/create-agent/scripts/validate_tools.py tools/` from the
+   repo root); a new YAML file must be added to the `tools-config` generator's `files:` list.
 
-Create the `.env` file with your IBM i connection details:
+Deploy with the rest of the stack from the parent directory:
+`kustomize build --load-restrictor LoadRestrictionsNone . | oc apply -f -` — the flag is required because the
+generator reads outside this directory.
 
-```bash
-# Get the example file
-wget -O .env https://raw.githubusercontent.com/IBM/ibmi-mcp-server/refs/heads/main/.env.example
+## Upgrade
 
-# Edit with your values
-vim .env
-```
+Edit `newTag` under `images:` in `kustomization.yaml` (or `kustomize edit set image
+ghcr.io/ibm/ibmi-mcp-server:<tag>` from this directory) and re-apply. Check the
+[release notes](https://github.com/IBM/ibmi-mcp-server/releases) for env changes; v0.6.0
+introduced the Host validation and the unauthenticated-HTTP guard described above.
 
-Required variables:
-
-```ini
-# IBM i Connection
-DB2i_HOST=your-ibmi-hostname
-DB2i_USER=your-username
-DB2i_PASS=your-password
-
-# MCP Server Configuration
-MCP_HTTP_PORT=3010
-MCP_AUTH_MODE=ibmi
-
-# IBM i HTTP Authentication
-IBMI_AUTH_KEY_ID=production
-IBMI_AUTH_PRIVATE_KEY_PATH=secrets/private.pem
-IBMI_AUTH_PUBLIC_KEY_PATH=secrets/public.pem
-IBMI_HTTP_AUTH_ENABLED=true
-IBMI_AUTH_ALLOW_HTTP=false  # Must be false in production
-```
-
-### 2. Copy Tools Directory
-
-The server needs tool configuration files from the template root:
+## Verify
 
 ```bash
-# From template root directory
-cp -r tools deployment/openshift/ibmi-mcp-server/
-```
-
-This copies all YAML tool definitions that will be mounted as a ConfigMap.
-
-### 3. Generate Authentication Keys
-
-Create RSA keypair for IBM i HTTP authentication:
-
-```bash
-mkdir -p secrets
-ssh-keygen -t rsa -b 4096 -m PEM -f secrets/private.pem -N ""
-openssl rsa -in secrets/private.pem -pubout -outform PEM -out secrets/public.pem
-```
-
-The keys are mounted as a Secret with restricted permissions (mode 0400).
-
-### 4. Update Namespace
-
-Edit `kustomization.yaml` if deploying to a namespace other than the current context:
-
-```yaml
-namespace: your-namespace
-```
-
-Kustomize will automatically replace `NAMESPACE_PLACEHOLDER` in the manifests.
-
-### 5. Deploy
-
-From this directory:
-
-```bash
-kustomize build . | oc apply -f -
-```
-
-Or deploy the entire stack from the parent directory:
-
-```bash
-cd ../
-kustomize build . | oc apply -f -
-```
-
-## Configuration Variables
-
-Key environment variables configured in `.env`:
-
-| Variable | Purpose | Example |
-|----------|---------|---------|
-| **DB2i_HOST** | IBM i hostname or IP | `my-ibmi.example.com` |
-| **DB2i_USER** | IBM i user profile | `MCPUSER` |
-| **DB2i_PASS** | IBM i password | `MySecurePassword` |
-| **MCP_HTTP_PORT** | HTTP server port | `3010` |
-| **MCP_AUTH_MODE** | Authentication mode | `ibmi`, `jwt`, or `none` |
-| **IBMI_AUTH_KEY_ID** | Key identifier for JWT | `production` |
-| **IBMI_AUTH_PRIVATE_KEY_PATH** | Path to private key | `secrets/private.pem` |
-| **IBMI_AUTH_PUBLIC_KEY_PATH** | Path to public key | `secrets/public.pem` |
-| **IBMI_HTTP_AUTH_ENABLED** | Enable HTTP auth endpoints | `true` or `false` |
-| **IBMI_AUTH_ALLOW_HTTP** | Allow non-HTTPS requests | `false` (production) |
-
-See [IBM i MCP Server documentation](https://github.com/IBM/ibmi-mcp-server) for complete configuration reference.
-
-## Build and Verification
-
-### Trigger Build
-
-```bash
-# Build from Git repository
-oc start-build ibmi-mcp-server
-
-# Build from local directory (for testing)
-oc start-build ibmi-mcp-server --from-dir=.
-```
-
-### Monitor Build
-
-```bash
-# Follow build logs
-oc logs -f bc/ibmi-mcp-server
-
-# Check build status
-oc get builds | grep ibmi-mcp-server
-```
-
-### Verify Deployment
-
-```bash
-# Check pod status
-oc get pods -l app=ibmi-mcp-server
-
-# View pod logs
+oc rollout status deployment/ibmi-mcp-server --timeout=300s
 oc logs -f deployment/ibmi-mcp-server
-
-# Test health endpoint
-oc exec deployment/ibmi-mcp-server -- curl http://localhost:3010/healthz
-```
-
-### Get Route URL
-
-```bash
-echo "https://$(oc get route ibmi-mcp-server -o jsonpath='{.spec.host}')"
-```
-
-## Architecture
-
-The deployment creates these resources:
-
-```
-┌─────────────────────────────────────────────────┐
-│ Route (HTTPS)                                   │
-│ https://ibmi-mcp-server-{namespace}.apps...     │
-└─────────────────┬───────────────────────────────┘
-                  │
-┌─────────────────▼───────────────────────────────┐
-│ Service: ibmi-mcp-server                        │
-│ Port: 3010                                      │
-└─────────────────┬───────────────────────────────┘
-                  │
-┌─────────────────▼───────────────────────────────┐
-│ Deployment: ibmi-mcp-server                     │
-│ • Image: Built via S2I from Git                 │
-│ • ConfigMap: Environment variables from .env    │
-│ • ConfigMap: Tool definitions from tools/       │
-│ • Secret: RSA keypair from secrets/             │
-│ • Health checks: /healthz on port 3010          │
-└─────────────────┬───────────────────────────────┘
-                  │
-┌─────────────────▼───────────────────────────────┐
-│ ImageStream: ibmi-mcp-server                    │
-│ • Triggers automatic redeployment on new build  │
-└─────────────────────────────────────────────────┘
+oc exec deployment/ibmi-mcp-server -- env | grep DB2i_HOST     # never print DB2i_PASS
 ```
 
 ## Troubleshooting
 
-### Build fails
+| Symptom | Cause |
+|---|---|
+| `Refusing to start: unauthenticated HTTP transport` | `MCP_ALLOW_UNAUTHENTICATED_HTTP=true` missing from `.env` |
+| `403 Forbidden: Host not allowed` (in the API's logs) | `MCP_ALLOWED_HOSTS` lacks `ibmi-mcp-server` |
+| Readiness probe failing | Probe must send `Host: localhost` (shipped); `oc describe pod -l app=ibmi-mcp-server` |
+| `ImagePullBackOff` | No egress to `ghcr.io`, or no image for the node architecture |
+| Tools fail against IBM i | Wrong credentials, or Mapepire (port 8076) unreachable from the cluster |
 
-```bash
-# Check build logs for errors
-oc logs -f bc/ibmi-mcp-server
+## Security
 
-# Common issues:
-# - Git repository not accessible
-# - Dockerfile syntax errors
-# - Missing base image
-```
-
-### Pod fails to start
-
-```bash
-# Check pod events
-oc describe pod -l app=ibmi-mcp-server
-
-# Check pod logs
-oc logs -l app=ibmi-mcp-server
-
-# Common issues:
-# - Missing .env ConfigMap (create .env file first)
-# - Missing secrets (generate RSA keypair first)
-# - Missing tools ConfigMap (copy tools/ directory first)
-```
-
-### Health check failures
-
-```bash
-# Check readiness probe
-oc get pods -l app=ibmi-mcp-server -o json | grep -A 5 readinessProbe
-
-# Test health endpoint from inside pod
-oc exec deployment/ibmi-mcp-server -- curl -v http://localhost:3010/healthz
-
-# Common issues:
-# - Port 3010 not accessible
-# - Application crashed during startup
-# - Missing required environment variables
-```
-
-### Connection issues to IBM i
-
-```bash
-# Verify environment variables are set
-oc exec deployment/ibmi-mcp-server -- env | grep DB2i
-
-# Test network connectivity to IBM i
-oc exec deployment/ibmi-mcp-server -- nc -zv $DB2i_HOST 8076
-
-# Check application logs for connection errors
-oc logs -f deployment/ibmi-mcp-server | grep -i error
-
-# Common issues:
-# - IBM i hostname not resolvable
-# - Mapepire service not running on IBM i
-# - Firewall blocking port 8076
-# - Invalid credentials in .env
-```
-
-## Security Considerations
-
-### Production Checklist
-
-- [ ] Set `IBMI_AUTH_ALLOW_HTTP=false` in `.env`
-- [ ] Use strong passwords for `DB2i_PASS`
-- [ ] Rotate RSA keypair regularly
-- [ ] Restrict Route to specific domains if possible
-- [ ] Enable OpenShift network policies
-- [ ] Use OpenShift Secrets instead of ConfigMap for sensitive data
-- [ ] Set resource limits in deployment.yaml
-- [ ] Enable audit logging
-
-### Secrets Management
-
-The deployment uses two mechanisms for sensitive data:
-
-1. **ConfigMap** (ibmi-mcp-server-env): Contains `.env` variables
-   - Visible in OpenShift console
-   - Consider using Sealed Secrets or External Secrets Operator
-
-2. **Secret** (ibmi-mcp-secrets): Contains RSA keypair
-   - Mounted read-only with mode 0400
-   - Not visible in logs or console
-
-For enhanced security, migrate all sensitive variables from ConfigMap to Secret.
-
-## Related Documentation
-
-- **Parent OpenShift README:** [../README.md](../README.md)
-- **Main Deployment Guide:** [../../README.md](../../README.md)
-- **IBM i MCP Server:** https://github.com/IBM/ibmi-mcp-server
-- **MCP Context Forge:** https://github.com/IBM/mcp-context-forge
-- **Kustomize:** https://kustomize.io/
+- Credentials live in a Secret, not a ConfigMap.
+- Single-tenant: one IBM i profile for every caller. Per-caller access control happens at
+  the AgentOS API (`OS_SECURITY_KEY` + service-account tokens), not here.
+- Do not add a Route. Anyone reaching this port could run SQL as the service profile.

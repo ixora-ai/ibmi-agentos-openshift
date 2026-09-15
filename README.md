@@ -88,8 +88,9 @@ elsewhere, register it by hand:
 claude mcp add --transport http agentos http://localhost:8000/mcp
 ```
 
-There is no auth layer in this template, so `/mcp` shares the API's
-network-posture boundary — keep it private in production.
+Locally there is no auth layer, so `/mcp` shares the API's network-posture
+boundary. The OpenShift deploy sets `OS_SECURITY_KEY`, which gates the REST API and
+`/mcp` behind a bearer token — see [Deploy to production](#deploy-to-production).
 
 ---
 
@@ -283,7 +284,7 @@ answer, so raw search snippets never enter the main agent's context window.
 ├── scripts/                             # Helper scripts (format, validate, build, ...)
 ├── parse_mcp_tools.py                   # tools/*.yaml -> tools/toolsets.json
 ├── compose.yaml                         # Local stack (podman compose)
-├── deployment/                          # OpenShift Kustomize + S2I manifests
+├── deployment/                          # OpenShift Kustomize manifests (API + pgvector built in-cluster, MCP pulled)
 ├── pgvector/                            # Postgres + pgvector image (OpenShift BuildConfig)
 └── pyproject.toml                       # Dependencies
 ```
@@ -430,52 +431,52 @@ every run and discarded, so this repo never carries a stale copy. The second wri
 
 ## Deploy to production
 
-Local development runs on Podman; production runs on **OpenShift**. The Kustomize +
-source-to-image (S2I) manifests under [`deployment/openshift/`](deployment/openshift/)
-deploy three components — the AgentOS API, the IBM i MCP server, and a Postgres +
-pgvector database. A coding-agent skill,
+Local development runs on Podman; production runs on **OpenShift**. The Kustomize
+manifests under [`deployment/openshift/`](deployment/openshift/) deploy three
+components — the AgentOS API (built in-cluster from this repo), the IBM i MCP server
+(the pinned published image, internal-only), and a Postgres + pgvector database (built
+in-cluster). A coding-agent skill,
 [`/deploy-platform`](.agents/skills/deploy-platform/SKILL.md), drives the whole trip;
-[`deployment/README.md`](deployment/README.md) is the long-form guide.
+[`deployment/openshift/README.md`](deployment/openshift/README.md) is the long-form
+guide, including how to hand teammates their own access tokens.
 
 > **Prerequisites:** OpenShift cluster access with the `oc` CLI and Kustomize
-> installed, and the cluster's internal image registry enabled (a cluster-admin step —
-> see the [deployment guide](deployment/README.md)). The API and pgvector images build
-> from this repo's GitHub `main` via BuildConfigs, so **push your changes before
-> deploying**.
+> installed, the cluster's internal image registry enabled (a cluster-admin step —
+> see the [deployment guide](deployment/README.md)), and cluster egress to `ghcr.io`
+> and `github.com`. The API and pgvector images build from this repo's GitHub `main`
+> via BuildConfigs, so **push your changes before deploying**.
 
 ### 1. Prepare the deployment inputs
 
-Run from the project root:
+Run from the project root — three env files, all generated as Secrets:
 
 ```sh
-# RSA keypair the MCP secret references — scaffolding, only used if you enable
-# the optional IBM i HTTP auth mode, but kustomize build needs the files to exist
-mkdir -p deployment/openshift/ibmi-mcp-server/secrets
-ssh-keygen -t rsa -b 4096 -m PEM -f deployment/openshift/ibmi-mcp-server/secrets/private.pem -N ""
-openssl rsa -in deployment/openshift/ibmi-mcp-server/secrets/private.pem \
-  -pubout -outform PEM -out deployment/openshift/ibmi-mcp-server/secrets/public.pem
-
-# Env files — edit both with your IBM i connection details and model API key
-cp deployment/openshift/ibmi-mcp-server/.env.example deployment/openshift/ibmi-mcp-server/.env
+cp deployment/openshift/ibmi-mcp-server/.env.example              deployment/openshift/ibmi-mcp-server/.env
 cp deployment/openshift/ibmi-agent-infra/agent-os-api/.env.example deployment/openshift/ibmi-agent-infra/agent-os-api/.env
+cp deployment/openshift/ibmi-agent-infra/pgvector/.env.example     deployment/openshift/ibmi-agent-infra/pgvector/.env
 ```
 
-Use a **least-privilege IBM i profile** (read-only where possible) in the production
-`.env` — every agent shares that one identity.
+- **MCP server** — `DB2i_HOST/USER/PASS`: a **least-privilege IBM i service profile**
+  (read-only where possible). Every agent run, for every caller, uses this one identity.
+- **API** — a model provider key; `OS_SECURITY_KEY` (`openssl rand -hex 32`), the admin
+  bearer token that gates the API route and `/mcp`; `DB_PASS`.
+- **pgvector** — `POSTGRES_PASSWORD`, the same value as the API's `DB_PASS`.
 
-The tool YAMLs the in-cluster MCP server loads are the **vendored copies** under
-`deployment/openshift/ibmi-mcp-server/tools/` — after changing the repo-root
-`tools/*.yaml`, validate and re-copy them:
+The in-cluster MCP server loads the repo-root `tools/*.yaml` directly — nothing is copied.
+Validate after changing them; a new file must also be listed in the `tools-config`
+generator in `deployment/openshift/ibmi-mcp-server/kustomization.yaml`:
 
 ```sh
 uv run python .agents/skills/create-agent/scripts/validate_tools.py tools/
-cp tools/*.yaml deployment/openshift/ibmi-mcp-server/tools/
 ```
+
+The MCP server version is the `images:` pin in
+`deployment/openshift/ibmi-mcp-server/kustomization.yaml` (edit `newTag` to upgrade).
 
 ### 2. Set your namespace
 
-Substitute `<NAMESPACE_PLACEHOLDER>` in **every** `kustomization.yaml` (root and
-components), then point `oc` at the project:
+Substitute `<NAMESPACE_PLACEHOLDER>` in every `kustomization.yaml` that carries it, then
+point `oc` at the project:
 
 ```sh
 find deployment/openshift -name kustomization.yaml \
@@ -488,15 +489,15 @@ oc project <your_namespace>
 
 ```sh
 cd deployment/openshift
-kustomize build . | oc apply -f -
+kustomize build --load-restrictor LoadRestrictionsNone . | oc apply -f -
 ```
 
-Watch the S2I builds (slow on a busy cluster is normal — keep polling, don't declare
-failure early). Deployments carry ImageStreamTag triggers, so each finished build rolls
-its pods automatically:
+The flag is required: the MCP tools ConfigMap reads `tools/` at the repo root, outside the
+kustomization directory. Watch the two builds (slow on a busy cluster is normal — keep polling, don't declare
+failure early). Their Deployments carry ImageStreamTag triggers, so each finished build
+rolls its pods. The MCP server pulls its image and has no build:
 
 ```sh
-oc logs -f bc/ibmi-mcp-server
 oc logs -f bc/agent-os-api
 oc logs -f bc/pgvector
 ```
@@ -504,46 +505,58 @@ oc logs -f bc/pgvector
 ### 4. Verify it's live
 
 ```sh
-oc rollout status deployment/ibmi-mcp-server --timeout=300s   # waits on the readiness probe
+oc rollout status deployment/pgvector --timeout=300s
+oc rollout status deployment/ibmi-mcp-server --timeout=300s
 oc rollout status deployment/agent-os-api --timeout=300s
 oc get pods    # everything Running/Ready
 
 API_ROUTE=$(oc get route agent-os-api -o jsonpath='{.spec.host}')
+OS_SECURITY_KEY=$(grep '^OS_SECURITY_KEY=' deployment/openshift/ibmi-agent-infra/agent-os-api/.env | cut -d= -f2-)
 
-# One agent end to end — answered from your IBM i, over the route
+# One agent end to end — answered from your IBM i, over the route, with the admin key
 curl -sS -X POST "https://${API_ROUTE}/agents/ibmi-performance-monitor/runs" \
+  -H "Authorization: Bearer ${OS_SECURITY_KEY}" \
   -F "message=What is the current system status?" -F "stream=false"
 ```
 
-Then connect the AgentOS UI: at [os.agno.com](https://os.agno.com), add the OS with
-`https://<API route>`.
+A request without the header gets `401`. Then connect the AgentOS UI: at
+[os.agno.com](https://os.agno.com), add the OS with `https://<API route>` and the key as
+the security key.
 
-**Network posture caveat** — OpenShift routes give TLS, but this template ships **no
-API auth layer**: anyone who can reach the `agent-os-api` route can run the agents
-against your IBM i. Keep the route internal, restrict it with network policies, or put
-an authenticating proxy/SSO in front before exposing it beyond your team. The same
-applies to the platform's `/mcp` endpoint, which shares the API route.
+### 5. Give teammates access
 
-### 5. Redeploy after changes
+Keep `OS_SECURITY_KEY` to yourself. Mint one **service-account token** per teammate with
+it — scoped, expiring, individually revocable, and attributed in sessions and traces:
+
+```sh
+curl -sS -X POST "https://${API_ROUTE}/service-accounts" \
+  -H "Authorization: Bearer ${OS_SECURITY_KEY}" -H 'Content-Type: application/json' \
+  -d '{"name": "alice", "expires_in_days": 90}'
+```
+
+The response carries the token once. Teammates use it as the bearer everywhere: the
+AgentOS UI, `ixora instances add --agentos-url https://<API route>`, or an MCP client
+pointed at `https://<API route>/mcp`. Full details — scopes, listing, revocation, and
+what this does *not* isolate — in
+[deployment/openshift/README.md](deployment/openshift/README.md#giving-teammates-access).
+On the IBM i side everyone runs as the one service profile from the MCP server's `.env`.
+
+### 6. Redeploy after changes
 
 ```sh
 git push                          # BuildConfigs pull source from GitHub main
-oc start-build agent-os-api       # or ibmi-mcp-server / pgvector as relevant
+oc start-build agent-os-api       # or pgvector; the ImageStreamTag trigger rolls the pods
 ```
 
-Env changes: edit the component `.env`, re-apply
-(`kustomize build . | oc apply -f -`), then `oc rollout restart deployment/<name>`.
-Logs, when something looks off:
+Env or tool changes: edit the component `.env` (or the root `tools/*.yaml`), then re-apply
+(`kustomize build --load-restrictor LoadRestrictionsNone . | oc apply -f -`) — the regenerated
+Secret/ConfigMap rolls that Deployment. MCP server upgrade: edit `newTag` under `images:`
+in `deployment/openshift/ibmi-mcp-server/kustomization.yaml`, re-apply. Logs,
+when something looks off:
 
 ```sh
 oc logs -f deployment/agent-os-api
 ```
-
-Teardown is `kustomize build . | oc delete -f -` from `deployment/openshift`
-(double-check `oc project` first). Troubleshooting table (ImagePullBackOff,
-CrashLoopBackOff, connection refused, 404 routes):
-[`deployment/README.md`](deployment/README.md#troubleshooting).
-
 ---
 
 ## Environment Variables
