@@ -13,9 +13,10 @@ spec:
         runAsNonRoot: true
       containers:
         - name: ibmi-mcp-server
-          # Published multi-arch image (amd64 / arm64 / ppc64le). Pinned on
-          # purpose — bump the tag here to upgrade; nothing is built in-cluster.
-          image: ghcr.io/ibm/ibmi-mcp-server:v0.6.1
+          # Published multi-arch image (amd64 / arm64 / ppc64le); nothing is
+          # built in-cluster. The tag is a placeholder: kustomization.yaml
+          # replaces it with MCP_SERVER_VERSION from image.env at build time.
+          image: ghcr.io/ibm/ibmi-mcp-server:MCP_SERVER_VERSION
           ports:
             - containerPort: 3010
           envFrom:

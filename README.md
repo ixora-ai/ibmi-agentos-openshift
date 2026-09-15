@@ -462,14 +462,16 @@ cp deployment/openshift/ibmi-agent-infra/pgvector/.env.example     deployment/op
   bearer token that gates the API route and `/mcp`; `DB_PASS`.
 - **pgvector** — `POSTGRES_PASSWORD`, the same value as the API's `DB_PASS`.
 
-The tool YAMLs the in-cluster MCP server loads are the **vendored copies** under
-`deployment/openshift/ibmi-mcp-server/tools/` — after changing the repo-root
-`tools/*.yaml`, validate and re-copy them:
+The in-cluster MCP server loads the repo-root `tools/*.yaml` directly — nothing is copied.
+Validate after changing them; a new file must also be listed in the `tools-config`
+generator in `deployment/openshift/ibmi-mcp-server/kustomization.yaml`:
 
 ```sh
 uv run python .agents/skills/create-agent/scripts/validate_tools.py tools/
-cp tools/*.yaml deployment/openshift/ibmi-mcp-server/tools/
 ```
+
+The MCP server version is `MCP_SERVER_VERSION` in
+`deployment/openshift/ibmi-mcp-server/image.env` (committed; edit to upgrade).
 
 ### 2. Set your namespace
 
@@ -487,10 +489,11 @@ oc project <your_namespace>
 
 ```sh
 cd deployment/openshift
-kustomize build . | oc apply -f -
+kustomize build --load-restrictor LoadRestrictionsNone . | oc apply -f -
 ```
 
-Watch the two builds (slow on a busy cluster is normal — keep polling, don't declare
+The flag is required: the MCP tools ConfigMap reads `tools/` at the repo root, outside the
+kustomization directory. Watch the two builds (slow on a busy cluster is normal — keep polling, don't declare
 failure early). Their Deployments carry ImageStreamTag triggers, so each finished build
 rolls its pods. The MCP server pulls its image and has no build:
 
@@ -545,10 +548,10 @@ git push                          # BuildConfigs pull source from GitHub main
 oc start-build agent-os-api       # or pgvector; the ImageStreamTag trigger rolls the pods
 ```
 
-Env or tool changes: edit the component `.env` (or re-vendor the tools), then re-apply
-(`kustomize build . | oc apply -f -`) — the regenerated Secret/ConfigMap rolls that
-Deployment. MCP server upgrade: change the image tag in
-`deployment/openshift/ibmi-mcp-server/ibmi-mcp-server-deployment.yaml`, re-apply. Logs,
+Env or tool changes: edit the component `.env` (or the root `tools/*.yaml`), then re-apply
+(`kustomize build --load-restrictor LoadRestrictionsNone . | oc apply -f -`) — the regenerated
+Secret/ConfigMap rolls that Deployment. MCP server upgrade: set `MCP_SERVER_VERSION` in
+`deployment/openshift/ibmi-mcp-server/image.env`, re-apply. Logs,
 when something looks off:
 
 ```sh

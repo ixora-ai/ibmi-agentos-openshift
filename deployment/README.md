@@ -15,7 +15,7 @@ hand teammates their own access tokens — is [`openshift/README.md`](openshift/
 |-----------|----------|-------|---------|
 | **agent-os-api** | `openshift/ibmi-agent-infra/agent-os-api/` | built in-cluster from this repo | The AgentOS: agents, REST API, `/mcp` interface |
 | **pgvector** | `openshift/ibmi-agent-infra/pgvector/` | built in-cluster from `pgvector/` | Postgres + pgvector: sessions, memory, traces |
-| **ibmi-mcp-server** | `openshift/ibmi-mcp-server/` | pulled, `ghcr.io/ibm/ibmi-mcp-server:v0.6.1` | IBM i SQL tools the agents call (internal-only) |
+| **ibmi-mcp-server** | `openshift/ibmi-mcp-server/` | pulled, `ghcr.io/ibm/ibmi-mcp-server` at the tag in `image.env` | IBM i SQL tools the agents call (internal-only) |
 
 ## Architecture
 
@@ -55,7 +55,7 @@ find deployment/openshift -name kustomization.yaml -exec sed -i 's/<NAMESPACE_PL
 oc project <your_namespace>
 
 cd deployment/openshift
-kustomize build . | oc apply -f -
+kustomize build --load-restrictor LoadRestrictionsNone . | oc apply -f -    # flag required: tools are read from the repo root
 oc logs -f bc/agent-os-api          # and bc/pgvector — the MCP server has no build
 
 echo "AgentOS API: https://$(oc get route agent-os-api -o jsonpath='{.spec.host}')"
@@ -65,13 +65,14 @@ echo "AgentOS API: https://$(oc get route agent-os-api -o jsonpath='{.spec.host}
 
 | Task | Command |
 |------|---------|
-| Deploy / re-apply | `cd deployment/openshift && kustomize build . \| oc apply -f -` |
+| Deploy / re-apply | `cd deployment/openshift && kustomize build --load-restrictor LoadRestrictionsNone . \| oc apply -f -` |
+| Upgrade the MCP server | set `MCP_SERVER_VERSION` in `openshift/ibmi-mcp-server/image.env`, re-apply |
 | Pod status | `oc get pods` |
 | API logs | `oc logs -f deployment/agent-os-api` |
 | MCP server logs | `oc logs -f deployment/ibmi-mcp-server` |
 | Rebuild the API after a push | `oc start-build agent-os-api` |
 | Mint a teammate token | see [openshift/README.md → Giving teammates access](openshift/README.md#giving-teammates-access) |
-| Teardown | `cd deployment/openshift && kustomize build . \| oc delete -f -` |
+| Teardown | `cd deployment/openshift && kustomize build --load-restrictor LoadRestrictionsNone . \| oc delete -f -` |
 
 ## Troubleshooting
 

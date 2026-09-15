@@ -1,19 +1,20 @@
 # IBM i MCP Server Component
 
 OpenShift component for the IBM i MCP Server — the SQL tools the agents call. It runs the
-**published image** `ghcr.io/ibm/ibmi-mcp-server:v0.6.1` (amd64 / arm64 / ppc64le); nothing
-is built in-cluster. It is **internal-only**: a Service the AgentOS API reaches as
+**published image** `ghcr.io/ibm/ibmi-mcp-server` (amd64 / arm64 / ppc64le) at the tag set
+in `image.env`; nothing is built in-cluster. It is **internal-only**: a Service the AgentOS API reaches as
 `http://ibmi-mcp-server:3010/mcp`, and no Route.
 
 ## Files
 
 | File | Purpose |
 |------|---------|
-| `kustomization.yaml` | Generates the `.env` Secret and the tools ConfigMap; lists the two resources |
-| `ibmi-mcp-server-deployment.yaml` | Pinned image, probes with `Host: localhost`, tools mount at `/app/tools` |
+| `kustomization.yaml` | Generates the `.env` Secret, the tools ConfigMap (from the repo-root `tools/`), and the version ConfigMap; rewrites the image tag |
+| `image.env` | `MCP_SERVER_VERSION` — the image tag (committed, not a secret) |
+| `ibmi-mcp-server-deployment.yaml` | Image with a placeholder tag (replaced at build time), probes with `Host: localhost`, tools mount at `/app/tools` |
 | `ibmi-mcp-server-service.yaml` | ClusterIP Service on port 3010 |
 | `.env` | IBM i credentials and server settings — create from `.env.example`; becomes the Secret `ibmi-mcp-server-env` |
-| `tools/` | Vendored copies of the repo-root `tools/*.yaml`, mounted as the `tools-config` ConfigMap |
+| *(repo-root `tools/*.yaml`)* | Read directly by the `tools-config` generator — nothing vendored here. Requires `--load-restrictor LoadRestrictionsNone` at build time |
 
 ## Setup
 
@@ -23,15 +24,17 @@ is built in-cluster. It is **internal-only**: a Service the AgentOS API reaches 
    `Host` header and refuses to start unauthenticated on a network address unless told to;
    `MCP_ALLOWED_HOSTS=ibmi-mcp-server` and `MCP_ALLOW_UNAUTHENTICATED_HTTP=true` are that
    opt-in for the in-cluster, no-Route case.
-3. Keep `tools/` current with the repo root: `cp ../../../tools/*.yaml tools/` after
-   validating (`uv run python .agents/skills/create-agent/scripts/validate_tools.py tools/`
-   from the repo root).
+3. Tools come straight from the repo-root `tools/`. Validate after editing them
+   (`uv run python .agents/skills/create-agent/scripts/validate_tools.py tools/` from the
+   repo root); a new YAML file must be added to the `tools-config` generator's `files:` list.
 
-Deploy with the rest of the stack from the parent directory (`kustomize build . | oc apply -f -`).
+Deploy with the rest of the stack from the parent directory:
+`kustomize build --load-restrictor LoadRestrictionsNone . | oc apply -f -` — the flag is required because the
+generator reads outside this directory.
 
 ## Upgrade
 
-Change the image tag in `ibmi-mcp-server-deployment.yaml` and re-apply. Check the
+Set `MCP_SERVER_VERSION` in `image.env` and re-apply. Check the
 [release notes](https://github.com/IBM/ibmi-mcp-server/releases) for env changes; v0.6.0
 introduced the Host validation and the unauthenticated-HTTP guard described above.
 

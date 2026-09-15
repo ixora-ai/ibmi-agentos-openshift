@@ -2,6 +2,11 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 # No namespace here: the root kustomization sets it, and this component has no
 # in-cluster image reference to rewrite (the MCP server is a pulled image).
+#
+# BUILD FLAG: the tools ConfigMap reads the repo-root tools/*.yaml directly
+# (one source of truth, nothing vendored), which is outside this directory —
+# so every build needs `--load-restrictor LoadRestrictionsNone`:
+#   kustomize build --load-restrictor LoadRestrictionsNone . | oc apply -f -
 
 labels:
   - pairs:
@@ -21,12 +26,35 @@ secretGenerator:
     - .env
   type: Opaque
 
-# Tool YAMLs mounted at /app/tools — vendored copies of the repo-root tools/.
 configMapGenerator:
+# Tool YAMLs, mounted at /app/tools, straight from the repo-root tools/.
+# kustomize takes files, not globs: a NEW tool YAML at the root must be added here.
 - name: tools-config
   files:
-    - tools/employee-info.yaml
-    - tools/library-list-security.yaml
-    - tools/performance.yaml
-    - tools/ptf_tools.yaml
-    - tools/security-ops.yaml
+    - ../../../tools/employee-info.yaml
+    - ../../../tools/library-list-security.yaml
+    - ../../../tools/performance.yaml
+    - ../../../tools/ptf_tools.yaml
+    - ../../../tools/security-ops.yaml
+# MCP_SERVER_VERSION from image.env — the replacement below writes it into the
+# Deployment's image tag. Stable name (no hash) so `oc get cm` shows the version.
+- name: ibmi-mcp-server-image
+  envs:
+    - image.env
+  options:
+    disableNameSuffixHash: true
+
+replacements:
+- source:
+    kind: ConfigMap
+    name: ibmi-mcp-server-image
+    fieldPath: data.MCP_SERVER_VERSION
+  targets:
+  - select:
+      kind: Deployment
+      name: ibmi-mcp-server
+    fieldPaths:
+      - spec.template.spec.containers.[name=ibmi-mcp-server].image
+    options:
+      delimiter: ':'
+      index: 1   # ghcr.io/ibm/ibmi-mcp-server:<tag> — replace the tag

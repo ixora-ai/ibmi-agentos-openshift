@@ -105,9 +105,9 @@ tool-list resolution). The MCP server auto-reloads **edits to existing YAMLs** (
 Toolsets that don't appear in `toolsets.json` can't be referenced from `get_toolset(...)`.
 Schema/conventions/pitfalls:
 [`.agents/skills/create-agent/references/tool-design-reference.md`](.agents/skills/create-agent/references/tool-design-reference.md).
-The OpenShift deploy loads the **vendored copies** under
-`deployment/openshift/ibmi-mcp-server/tools/` — re-copy after tool changes
-(`cp tools/*.yaml deployment/openshift/ibmi-mcp-server/tools/`).
+The OpenShift deploy reads the same repo-root `tools/*.yaml` directly (the
+`tools-config` generator in `deployment/openshift/ibmi-mcp-server/kustomization.yaml`
+lists them — add new files there).
 
 ### Model provider
 
@@ -163,11 +163,12 @@ in scope, run [`/eval-and-improve`](.agents/skills/eval-and-improve/SKILL.md).
 `deployment/openshift/` holds Kustomize manifests for the API, the MCP server, and
 pgvector. The API and pgvector images build in-cluster from this repo's GitHub `main`
 via BuildConfigs — push before deploying. The MCP server is the pinned published image
-`ghcr.io/ibm/ibmi-mcp-server:v0.6.1` (multi-arch), internal-only (no Route),
+`ghcr.io/ibm/ibmi-mcp-server` at `MCP_SERVER_VERSION` from `image.env` (multi-arch), internal-only (no Route),
 single-tenant (`MCP_AUTH_MODE=none`, opted in for the in-cluster case). All three
 component `.env` files become Secrets. The API route is gated by `OS_SECURITY_KEY`;
 teammates get service-account tokens minted with it. Deploy with
-`kustomize build deployment/openshift | oc apply -f -`. The
+`cd deployment/openshift && kustomize build --load-restrictor LoadRestrictionsNone . | oc apply -f -`
+(the flag is required: the tools ConfigMap reads the repo-root `tools/`). The
 [`deploy-platform`](.agents/skills/deploy-platform/SKILL.md) skill drives the whole
 trip (preflight → inputs → apply → verify → hand-over); `deployment/README.md` is the
 long-form guide. Local dev stays on Podman.

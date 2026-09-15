@@ -8,13 +8,19 @@ server, and a Postgres + pgvector database, in one namespace.
 | Component | Image | Exposed |
 |---|---|---|
 | `agent-os-api` | built in-cluster from this repo's GitHub `main` (BuildConfig → ImageStream) | Route (TLS edge), gated by `OS_SECURITY_KEY` |
-| `ibmi-mcp-server` | pulled: `ghcr.io/ibm/ibmi-mcp-server:v0.6.1` (amd64 / arm64 / ppc64le) | internal Service only — no Route |
+| `ibmi-mcp-server` | pulled: `ghcr.io/ibm/ibmi-mcp-server:<MCP_SERVER_VERSION>` from `ibmi-mcp-server/image.env` (amd64 / arm64 / ppc64le) | internal Service only — no Route |
 | `pgvector` | built in-cluster from [`pgvector/`](../../pgvector/) (Postgres 17 + pgvector; builds on any arch) | internal Service only, 10Gi PVC |
 
 The API and pgvector Deployments carry ImageStreamTag triggers, so a finished build rolls
-its pods. The MCP server is a pinned published image: bump the tag in
-[`ibmi-mcp-server/ibmi-mcp-server-deployment.yaml`](ibmi-mcp-server/ibmi-mcp-server-deployment.yaml)
-to upgrade it. All three component `.env` files are generated as **Secrets**.
+its pods. The MCP server is a pinned published image: its tag is `MCP_SERVER_VERSION` in
+[`ibmi-mcp-server/image.env`](ibmi-mcp-server/image.env), rendered into the Deployment at
+build time — edit that one line to upgrade. All three component `.env` files are generated
+as **Secrets**.
+
+**Build flag.** The MCP tools ConfigMap reads the repo-root `tools/*.yaml` directly (one
+source of truth, nothing copied), which is outside the kustomization directory, so every
+build needs `--load-restrictor LoadRestrictionsNone`. Without it kustomize stops with
+`is not in or below …` — a loud failure, never a stale deploy.
 
 One IBM i identity: every agent run, for every caller, uses the `DB2i_*` profile from the
 MCP server's `.env`. Make it a dedicated, least-privilege service profile.
@@ -48,13 +54,17 @@ Edit each in your editor:
 | `agent-os-api/.env` | A model provider key. `OS_SECURITY_KEY` — generate it with `openssl rand -hex 32`; this is the admin bearer token for the API route and `/mcp`. `DB_PASS`. |
 | `pgvector/.env` | `POSTGRES_PASSWORD` — the same value as the API's `DB_PASS`. |
 
-The tool YAMLs the in-cluster MCP server loads are the **vendored copies** under
-`ibmi-mcp-server/tools/`. After changing the repo-root `tools/*.yaml`, validate and re-copy:
+The tool YAMLs the in-cluster MCP server loads are the repo-root `tools/*.yaml`, read
+directly by the `tools-config` generator in `ibmi-mcp-server/kustomization.yaml`. Validate
+after changing them; a **new** YAML file must also be added to that generator's `files:`
+list (kustomize takes files, not globs):
 
 ```bash
 uv run python .agents/skills/create-agent/scripts/validate_tools.py tools/
-cp tools/*.yaml deployment/openshift/ibmi-mcp-server/tools/
 ```
+
+The MCP server version is `MCP_SERVER_VERSION` in `ibmi-mcp-server/image.env`
+(committed, not a secret); leave it unless you mean to upgrade.
 
 ### 2. Set your namespace
 
@@ -73,8 +83,10 @@ oc project <your_namespace>
 
 ```bash
 cd deployment/openshift
-kustomize build . | oc apply -f -
+kustomize build --load-restrictor LoadRestrictionsNone . | oc apply -f -
 ```
+
+The flag is required (see *Build flag* above).
 
 ### 4. Watch the two builds
 
@@ -176,13 +188,15 @@ session). Both are platform features beyond this template.
 | Change | Do |
 |---|---|
 | Agent / app code | `git push` (BuildConfigs pull GitHub `main`), then `oc start-build agent-os-api`; the ImageStreamTag trigger rolls the pods |
-| Tool YAMLs | validate, re-vendor (`cp tools/*.yaml deployment/openshift/ibmi-mcp-server/tools/`), then `kustomize build . \| oc apply -f -` — the regenerated ConfigMap rolls the MCP server |
-| Any `.env` | edit it, then `kustomize build . \| oc apply -f -` — the regenerated Secret rolls that Deployment |
-| MCP server version | change the image tag in `ibmi-mcp-server/ibmi-mcp-server-deployment.yaml`, re-apply |
+| Tool YAMLs | validate (`validate_tools.py tools/`); add any new file to the `tools-config` generator; re-apply — the regenerated ConfigMap rolls the MCP server |
+| Any `.env` | edit it, re-apply — the regenerated Secret rolls that Deployment |
+| MCP server version | set `MCP_SERVER_VERSION` in `ibmi-mcp-server/image.env` (check the release notes for env changes), re-apply |
+
+Re-apply is always `cd deployment/openshift && kustomize build --load-restrictor LoadRestrictionsNone . \| oc apply -f -`.
 | Uncommitted code, quick test | `oc start-build agent-os-api --from-dir=.` from the repo root (production should build from pushed `main`) |
 
 Logs: `oc logs -f deployment/agent-os-api`, `oc logs -f deployment/ibmi-mcp-server`.
-Teardown: `cd deployment/openshift && kustomize build . | oc delete -f -` (the PVC survives
+Teardown: `cd deployment/openshift && kustomize build --load-restrictor LoadRestrictionsNone . | oc delete -f -` (the PVC survives
 unless you delete it too).
 
 ## Troubleshooting
@@ -196,7 +210,8 @@ unless you delete it too).
 | MCP `403 Forbidden: Host not allowed` in API logs | `MCP_ALLOWED_HOSTS` doesn't include the name the API uses (`ibmi-mcp-server`) |
 | MCP probes failing | Probes must send `Host: localhost` (they do in the shipped manifest); check `oc describe pod -l app=ibmi-mcp-server` |
 | Agent runs but tools fail | IBM i credentials, or Mapepire not reachable on 8076: `oc exec deployment/ibmi-mcp-server -- env \| grep DB2i_HOST`, then `oc logs deployment/ibmi-mcp-server` |
-| MCP `ImagePullBackOff` | No egress to `ghcr.io`, or the tag doesn't exist for your node architecture |
+| MCP `ImagePullBackOff` | No egress to `ghcr.io`, or the `MCP_SERVER_VERSION` in `image.env` doesn't exist for your node architecture |
+| `kustomize build` fails with `is not in or below` | You forgot `--load-restrictor LoadRestrictionsNone` |
 
 ## Security notes
 

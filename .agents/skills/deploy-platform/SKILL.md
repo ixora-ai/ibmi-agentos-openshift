@@ -1,6 +1,6 @@
 ---
 name: deploy-platform
-description: Take this IBM i AgentOS from the locally-proven Podman stack to production on OpenShift — preflight the oc CLI, cluster context, and the three env files (IBM i service profile, model key + OS_SECURITY_KEY, Postgres password), prepare the Kustomize inputs (namespace, vendored tool YAMLs), apply the manifests and watch the two in-cluster builds, verify the live route with an authenticated agent answer, mint teammate service-account tokens, then hand over the rebuild/logs/teardown loop. Use this skill when the user asks to deploy, ship to production, go live, or take the platform to OpenShift.
+description: Take this IBM i AgentOS from the locally-proven Podman stack to production on OpenShift — preflight the oc CLI, cluster context, and the three env files (IBM i service profile, model key + OS_SECURITY_KEY, Postgres password), prepare the Kustomize inputs (namespace, tools list, MCP version), apply the manifests with the load-restrictor flag and watch the two in-cluster builds, verify the live route with an authenticated agent answer, mint teammate service-account tokens, then hand over the rebuild/logs/teardown loop. Use this skill when the user asks to deploy, ship to production, go live, or take the platform to OpenShift.
 ---
 
 # Deploy the Platform
@@ -18,20 +18,20 @@ Kicking off /deploy-platform. Here's the map for this trip:
 
 1. Read the deploy layer — deployment/ READMEs + kustomization.yaml
 2. Preflight — oc + kustomize, login, the RIGHT cluster and namespace
-3. Prepare inputs — three env files (incl. OS_SECURITY_KEY), vendored tools, push
-4. Deploy — kustomize build | oc apply, then watch the two builds
+3. Prepare inputs — three env files (incl. OS_SECURITY_KEY), tools list, MCP version, push
+4. Deploy — kustomize build (with the load-restrictor flag) | oc apply, then watch the two builds
 5. Prove it live — pods ready, route answering with the bearer, one real agent answer
 6. Hand over — teammate tokens, rebuilds, logs, teardown
 
 This deploys onto your own cluster — nothing here bills a new cloud account.
-The exit is always one command away: kustomize build . | oc delete -f -.
+The exit is always one command away: kustomize build --load-restrictor LoadRestrictionsNone . | oc delete -f -.
 ```
 
 On a **redeploy** — Step 4 finds the pods already running — the map is three beats (push the change, rebuild, prove it live).
 
 ## 1. Read the deploy layer
 
-Read [`AGENTS.md`](../../../AGENTS.md), [`deployment/README.md`](../../../deployment/README.md), [`deployment/openshift/README.md`](../../../deployment/openshift/README.md), and the root [`deployment/openshift/kustomization.yaml`](../../../deployment/openshift/kustomization.yaml). Three facts shape everything after: the API and pgvector images **build from this repo's GitHub `main` via BuildConfigs** — unpushed work does not deploy; the MCP server is the **pinned published image** `ghcr.io/ibm/ibmi-mcp-server:v0.6.1` (no build, no Route, needs egress to `ghcr.io`); and the tool YAMLs the MCP server loads in-cluster are the **vendored copies** under `deployment/openshift/ibmi-mcp-server/tools/`, not the repo-root `tools/`.
+Read [`AGENTS.md`](../../../AGENTS.md), [`deployment/README.md`](../../../deployment/README.md), [`deployment/openshift/README.md`](../../../deployment/openshift/README.md), and the root [`deployment/openshift/kustomization.yaml`](../../../deployment/openshift/kustomization.yaml). Three facts shape everything after: the API and pgvector images **build from this repo's GitHub `main` via BuildConfigs** — unpushed work does not deploy; the MCP server is the **pinned published image** `ghcr.io/ibm/ibmi-mcp-server` at `MCP_SERVER_VERSION` from `deployment/openshift/ibmi-mcp-server/image.env` (no build, no Route, needs egress to `ghcr.io`); and the tool YAMLs the MCP server loads in-cluster are the **repo-root `tools/*.yaml` read directly** by the `tools-config` generator — which is why every `kustomize build` needs `--load-restrictor LoadRestrictionsNone`, and why a new tool file must be added to that generator's `files:` list.
 
 ## 2. Preflight
 
@@ -49,15 +49,18 @@ Work through the deployment README's checklist, confirming rather than assuming:
 
 - **Env files.** Three of them, all generated as Secrets: `deployment/openshift/ibmi-mcp-server/.env` (the IBM i service profile — least privilege, it is the one identity every caller runs as), `deployment/openshift/ibmi-agent-infra/agent-os-api/.env` (model key, `OS_SECURITY_KEY`, `DB_PASS`), and `deployment/openshift/ibmi-agent-infra/pgvector/.env` (`POSTGRES_PASSWORD`, same value as `DB_PASS`). Check presence, not contents. If missing, copy the `.env.example` siblings and have the user fill them in their editor. Two placeholder checks are allowed because they print nothing secret: `grep -q '^OS_SECURITY_KEY=replace_with' <api .env>` and `grep -lq 'change_me' <api .env> <pgvector .env>` — a hit means the user still has to set that value (`openssl rand -hex 32` for the key).
 - **Namespace.** Every `kustomization.yaml` still carrying `<NAMESPACE_PLACEHOLDER>` (root, `agent-os-api`, `pgvector`) needs the README's `find … sed` substitution with their project name, and `oc project <namespace>` must point there.
-- **Vendored tools current.** If repo-root `tools/*.yaml` changed since the vendored copies were made, re-copy: `cp tools/*.yaml deployment/openshift/ibmi-mcp-server/tools/` (validate first — `uv run python .agents/skills/create-agent/scripts/validate_tools.py tools/`).
+- **Tools listed.** Every `tools/*.yaml` at the repo root must appear in the `tools-config` generator's `files:` list in `deployment/openshift/ibmi-mcp-server/kustomization.yaml` — compare `ls tools/*.yaml` against it and add what's missing (validate first — `uv run python .agents/skills/create-agent/scripts/validate_tools.py tools/`).
+- **MCP version.** `MCP_SERVER_VERSION` in `deployment/openshift/ibmi-mcp-server/image.env` is the tag that will be pulled; leave it unless the user asked to upgrade.
 - **Pushed.** `git status` clean and the branch merged/pushed to GitHub `main` — the BuildConfigs pull source from there. Unpushed changes silently deploy *old* code; say so explicitly if the tree is dirty.
 
 ## 4. Deploy
 
 ```bash
 cd deployment/openshift
-kustomize build . | oc apply -f -
+kustomize build --load-restrictor LoadRestrictionsNone . | oc apply -f -
 ```
+
+The flag is not optional — the tools ConfigMap reads outside the kustomization directory. A build that fails with `is not in or below` means it was dropped.
 
 Then watch the two builds — they can take a while on a busy cluster; keep polling, don't declare failure early. The MCP server has no build; it pulls its image:
 
@@ -101,9 +104,9 @@ Finish with what they own now:
 
 - teammate access → mint, list, revoke service-account tokens with the admin key (README → *Giving teammates access*); rotation is revoke + re-mint
 - code changes → push to `main`, then `oc start-build agent-os-api` (or `pgvector`); the ImageStreamTag trigger redeploys on build completion
-- tool YAML changes → validate, re-vendor (`cp tools/*.yaml deployment/openshift/ibmi-mcp-server/tools/`), commit, push, re-apply — the regenerated ConfigMap rolls the MCP server
-- env changes → edit the component `.env`, re-apply (`kustomize build . | oc apply -f -`) — the regenerated Secret rolls that Deployment
-- MCP server upgrade → change the image tag in `deployment/openshift/ibmi-mcp-server/ibmi-mcp-server-deployment.yaml`, check the release notes for env changes, re-apply
+- tool YAML changes → validate, add any new file to the `tools-config` generator, commit, push, re-apply — the regenerated ConfigMap rolls the MCP server
+- env changes → edit the component `.env`, re-apply (`kustomize build --load-restrictor LoadRestrictionsNone . | oc apply -f -`) — the regenerated Secret rolls that Deployment
+- MCP server upgrade → set `MCP_SERVER_VERSION` in `deployment/openshift/ibmi-mcp-server/image.env`, check the release notes for env changes, re-apply
 - logs → `oc logs -f deployment/agent-os-api` (bounded reads with `--tail` when you just need a look)
-- teardown → `cd deployment/openshift && kustomize build . | oc delete -f -` (confirm the namespace out loud first)
+- teardown → `cd deployment/openshift && kustomize build --load-restrictor LoadRestrictionsNone . | oc delete -f -` (confirm the namespace out loud first)
 - the development loop stays local on Podman: [`/extend-agent`](../extend-agent/SKILL.md), [`/improve-agent`](../improve-agent/SKILL.md), [`/create-evals`](../create-evals/SKILL.md) — build and prove against `podman compose`, then push and rebuild.
