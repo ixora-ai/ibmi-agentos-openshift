@@ -53,6 +53,18 @@ if ! (cd "${REPO_ROOT}" && uv run python parse_mcp_tools.py); then
 fi
 
 echo ""
+echo -e "${DIM}> MCP server version pins agree (.env.example / compose.yaml / openshift kustomization)${NC}"
+env_pin=$(sed -n 's/^MCP_SERVER_VERSION=//p' "${REPO_ROOT}/.env.example")
+compose_pin=$(sed -n 's/.*ibmi-mcp-server:\${MCP_SERVER_VERSION:-\([^}]*\)}.*/\1/p' "${REPO_ROOT}/compose.yaml")
+kust_pin=$(sed -n 's/^  newTag: //p' "${REPO_ROOT}/deployment/openshift/ibmi-mcp-server/kustomization.yaml")
+if [[ -z "$env_pin" || "$env_pin" != "$compose_pin" || "$env_pin" != "$kust_pin" ]]; then
+  echo -e "${RED}MCP server version pins differ:${NC} .env.example=${env_pin:-?} compose.yaml=${compose_pin:-?} kustomization=${kust_pin:-?}"
+  failed=1
+else
+  echo "  ${env_pin}"
+fi
+
+echo ""
 if [[ $failed -eq 0 ]]; then
   echo -e "${BOLD}Done.${NC}"
 else

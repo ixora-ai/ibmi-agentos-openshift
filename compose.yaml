@@ -31,7 +31,7 @@ services:
       - agentos
 
   ibmi-mcp-server:
-    image: ghcr.io/ibm/ibmi-mcp-server:${MCP_SERVER_VERSION:-v0.5.1}
+    image: ghcr.io/ibm/ibmi-mcp-server:${MCP_SERVER_VERSION:-v0.6.0}
     container_name: ibmi-mcp-server
     restart: unless-stopped
     ports:
@@ -45,9 +45,18 @@ services:
       # Transport
       MCP_TRANSPORT_TYPE: http
       MCP_SESSION_MODE: stateless
-      # Tools / YAML pickup
+      # Network posture (ibmi-mcp-server v0.6+): the server validates the Host
+      # header and refuses to start unauthenticated on a non-loopback bind
+      # while holding DB2i_* credentials. Inside the compose network the API
+      # reaches it as `ibmi-mcp-server`; from the host, localhost is always
+      # allowed. This is the explicit opt-in for the single-tenant local stack.
+      MCP_HTTP_HOST: 0.0.0.0
+      MCP_ALLOWED_HOSTS: ibmi-mcp-server
+      MCP_AUTH_MODE: none
+      MCP_ALLOW_UNAUTHENTICATED_HTTP: "true"
+      # Tools / YAML pickup (same mount path as the OpenShift deploy)
       YAML_AUTO_RELOAD: "true"
-      TOOLS_YAML_PATH: /usr/src/app/tools
+      TOOLS_YAML_PATH: /app/tools
       YAML_ALLOW_DUPLICATE_SOURCES: "true"
       # Built-in MCP tools (the env equivalents of the --builtin-tools /
       # --execute-sql flags):
@@ -64,7 +73,7 @@ services:
       MCP_RATE_LIMIT_SKIP_DEV: "true"
       MCP_POOL_QUERY_TIMEOUT_MS: "120000"
     volumes:
-      - ./tools:/usr/src/app/tools:rw
+      - ./tools:/app/tools:rw
     healthcheck:
       test: ["CMD-SHELL", "node -e \"fetch('http://localhost:3010/healthz').then(function(r){process.exit(r.ok?0:1)}).catch(function(){process.exit(1)})\""]
       interval: 5s

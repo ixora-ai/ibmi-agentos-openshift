@@ -575,7 +575,7 @@ oc logs -f deployment/agent-os-api
 | `IBM_WATSONX_URL` | No | Dallas endpoint | watsonx endpoint override |
 | `PARALLEL_API_KEY` | No | - | Parallel key for `query_web` (keyless works without it) |
 | `OPENAI_API_KEY` | No | - | Embedder for agentic memory recall |
-| `MCP_SERVER_VERSION` | No | `v0.5.1` | `ghcr.io/ibm/ibmi-mcp-server` image tag |
+| `MCP_SERVER_VERSION` | No | `v0.6.0` | `ghcr.io/ibm/ibmi-mcp-server` image tag (kept equal to the OpenShift `images:` pin) |
 | `MCP_URL` | No | `http://ibmi-mcp-server:3010/mcp` | MCP server URL as the agents see it (use `http://localhost:3010/mcp` for host-side runs) |
 | `DB_HOST` | No | `localhost` | PostgreSQL host |
 | `DB_PORT` | No | `5432` | PostgreSQL port |
